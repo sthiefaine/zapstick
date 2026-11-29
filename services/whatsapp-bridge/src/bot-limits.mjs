@@ -1,12 +1,17 @@
 import {createHmac} from 'node:crypto';
+import {OUTBOUND_LIMITS} from './transport-safety.mjs';
+
+const GLOBAL_INTERVAL_MS = 60_000 / OUTBOUND_LIMITS.perMinute;
 
 const POLICIES = Object.freeze({
   inbound: {burst: 8, interval: 2_000},
   reply: {burst: 6, interval: 3_000},
-  globalInbound: {burst: 80, interval: 500},
-  globalReply: {burst: 40, interval: 1_000},
+  globalInbound: {burst: 80, interval: GLOBAL_INTERVAL_MS},
+  globalReply: {burst: 40, interval: GLOBAL_INTERVAL_MS},
 });
 const HELP_COOLDOWN_MS = 30_000;
+const MENU_COOLDOWN_MS = 10_000;
+const MENU_KINDS = new Set(['main', 'language']);
 const EVENT_TTL_MS = 120_000;
 const IDENTITY_TTL_MS = 10 * 60_000;
 const MAX_SENDERS = 2_048;
@@ -79,6 +84,7 @@ export class BotLimits {
       target[name].tokens = Math.min(target[name].tokens, source[name].tokens);
     }
     target.lastHelpAt = Math.max(target.lastHelpAt, source.lastHelpAt);
+    for (const menu of MENU_KINDS) target.lastMenuAt[menu] = Math.max(target.lastMenuAt[menu], source.lastMenuAt[menu]);
     target.lastSeen = Math.max(target.lastSeen, source.lastSeen);
     for (const name of ['inboundEvents', 'replyEvents']) {
       for (const [id, expiresAt] of source[name]) {
@@ -114,6 +120,7 @@ export class BotLimits {
     let state = existing[0];
     if (!state) {
       state = {id: hashes[0], createdAt: now, lastSeen: now, lastHelpAt: Number.NEGATIVE_INFINITY,
+        lastMenuAt: {main: Number.NEGATIVE_INFINITY, language: Number.NEGATIVE_INFINITY},
         inbound: bucket(POLICIES.inbound, now), reply: bucket(POLICIES.reply, now),
         aliases: new Set(), inboundEvents: new Map(), replyEvents: new Map()};
       this.senders.set(state.id, state);
@@ -160,12 +167,14 @@ export class BotLimits {
     return true;
   }
 
-  allowReply(event, {help = false} = {}) {
+  allowReply(event, {help = false, menu} = {}) {
+    if (menu !== undefined && !MENU_KINDS.has(menu)) return false;
     const id = this.eventId(event), now = this.now();
     if (!id) return false;
     const state = this.sender(event, now);
     if (!state || state.replyEvents.has(id)) return false;
     if (help && now - state.lastHelpAt < HELP_COOLDOWN_MS) return false;
+    if (menu && now - state.lastMenuAt[menu] < MENU_COOLDOWN_MS) return false;
     const global = refill(this.globalReply, POLICIES.globalReply, now);
     const user = refill(state.reply, POLICIES.reply, now);
     if (global.tokens < 1 || (!help && user.tokens < 1)) return false;
@@ -173,7 +182,16 @@ export class BotLimits {
     global.tokens--;
     if (help) state.lastHelpAt = now;
     else user.tokens--;
+    if (menu) state.lastMenuAt[menu] = now;
     return true;
+  }
+
+  /** Keep the repeat interval after a completed/uncertain handoff too: time
+   * spent queued must not turn two requests into adjacent menus. */
+  noteMenuSent(event, menu) {
+    if (!MENU_KINDS.has(menu)) return;
+    const id = this.eventId(event), now = this.now(), state = this.sender(event, now);
+    if (state?.replyEvents.has(id)) state.lastMenuAt[menu] = Math.max(state.lastMenuAt[menu], now);
   }
 
   /** Useful for conversation state without retaining a raw phone number. */

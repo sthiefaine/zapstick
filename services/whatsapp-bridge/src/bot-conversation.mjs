@@ -45,24 +45,29 @@ export class BotConversation {
     if (this.stopping || !this.limits.allowReply(event, {help: kind === 'help'})) return;
     try { await this.transport.sendText({recipient: event.recipient, text}); } catch {}
   }
-  async showPoll(event, {title, choices, fallback, help = false}) {
-    if (this.stopping || !this.limits.allowReply(event, {help})) return;
-    let preparedId;
+  async showPoll(event, {title, choices, fallback, menu}) {
+    if (this.stopping || !this.limits.allowReply(event, {menu})) return;
+    let preparedId, submitted = false;
     try {
       await this.transport.sendPoll({recipient:event.recipient, title, choices,
         onPrepared: data => { this.store.saveBotPoll(event, {...data, choices}); preparedId = data.messageId; },
       });
+      submitted = true;
     } catch (error) {
       this.report('poll_failed');
       // An uncertain send may still arrive; its encrypted context stays usable.
-      if (error?.code === 'delivery_unknown') return;
+      if (error?.code === 'delivery_unknown') { submitted = true; return; }
       if (preparedId) this.store.clearBotPoll(event, preparedId);
-      if (!this.stopping) await this.transport.sendText({recipient:event.recipient, text:fallback}).catch(() => {});
+      if (!this.stopping) {
+        try { await this.transport.sendText({recipient:event.recipient, text:fallback}); submitted = true; } catch {}
+      }
+    } finally {
+      if (submitted && menu) this.limits.noteMenuSent(event, menu);
     }
   }
-  async showMenu(event, help = false) {
+  async showMenu(event) {
     const title = `👋 Zapstick\n\n${pollText(event.locale, 'menuTitle')}${this.reverse.siteUrl ? `\n\n🌐 ${this.reverse.siteUrl}` : ''}`;
-    await this.showPoll(event, {title, choices:menuChoices(event.locale), fallback:botWelcome(event.locale, this.reverse.siteUrl), help});
+    await this.showPoll(event, {title, choices:menuChoices(event.locale), fallback:botWelcome(event.locale, this.reverse.siteUrl), menu: 'main'});
   }
   async drain() {
     while (!this.stopping && this.queue.length) {
@@ -90,7 +95,7 @@ export class BotConversation {
     if (event.kind === 'command') {
       if (event.command === 'lang') {
         if (!requestedLocale) {
-          await this.showPoll(event, {title:pollText(locale, 'languageTitle'), choices:LANGUAGE_CHOICES, fallback:botLanguageMenu(locale)}); return;
+          await this.showPoll(event, {title:pollText(locale, 'languageTitle'), choices:LANGUAGE_CHOICES, fallback:botLanguageMenu(locale), menu: 'language'}); return;
         }
         this.store.clearBotPoll(event);
         this.store.rememberBotLocale(event, requestedLocale);
@@ -129,7 +134,7 @@ export class BotConversation {
     }
     if (!draft) {
       if (event.kind === 'sticker') { this.store.clearBotPoll(event); this.reverse.receive(event); }
-      else await this.showMenu(event, true);
+      else await this.showMenu(event);
       return;
     }
     if (event.kind === 'text' || event.kind === 'unsupported') {

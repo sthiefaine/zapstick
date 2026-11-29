@@ -1,5 +1,6 @@
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+export const OUTBOUND_LIMITS = Object.freeze({perMinute: 400, perHour: 4_800});
 const RECONNECT_WINDOW = 15 * MINUTE;
 const PAUSE_REASONS = new Set(['operator', 'logged_out', 'restricted', 'rate_limited', 'session_error', 'unstable_connection', 'repeated_send_errors', 'storage_error']);
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
@@ -23,7 +24,7 @@ export class TransportSafety {
     this.nowValue = Number(clock());
     if (!timestamp(this.nowValue)) throw unavailable();
     const saved = read();
-    if (saved !== undefined && (!saved || saved.version !== 1 || !history(saved.outbound, 240) || !history(saved.connections, 8)
+    if (saved !== undefined && (!saved || saved.version !== 1 || !history(saved.outbound, OUTBOUND_LIMITS.perHour) || !history(saved.connections, 8)
       || !history(saved.errors, 3) || !timestamp(saved.nextConnectAt) || saved.paused !== null && (!saved.paused
         || !PAUSE_REASONS.has(saved.paused.reason) || !timestamp(saved.paused.at)
         || saved.paused.code !== undefined && (!Number.isInteger(saved.paused.code) || saved.paused.code < 100 || saved.paused.code > 599)))) throw unavailable();
@@ -77,9 +78,9 @@ export class TransportSafety {
     this.prune();
     const now = this.now(), sends = this.data.outbound;
     const minute = sends.filter(at => at > now - MINUTE);
-    return Math.max(0, this.readyAt - now, (sends.at(-1) ?? now - 3_000) + 3_000 - now,
-      minute.length >= 20 ? minute[0] + MINUTE - now : 0,
-      sends.length >= 240 ? sends[0] + HOUR - now : 0);
+    return Math.max(0, this.readyAt - now,
+      minute.length >= OUTBOUND_LIMITS.perMinute ? minute[0] + MINUTE - now : 0,
+      sends.length >= OUTBOUND_LIMITS.perHour ? sends[0] + HOUR - now : 0);
   }
   recordSend() {
     if (this.sendDelay() > 0) throw unavailable();
