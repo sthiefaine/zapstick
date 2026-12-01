@@ -60,9 +60,17 @@ export class TransportSafety {
     this.persist(); this.report('resumed');
   }
   connectionDelay() {
-    if (this.isPaused()) throw unavailable();
+    if (this.isPaused()) {
+      // Transport instability has a timed cooldown. Account restrictions and
+      // operator holds still require the private administrator command.
+      if (this.data.paused.reason !== 'unstable_connection') throw unavailable();
+      const remaining = this.data.paused.at + RECONNECT_WINDOW - this.now();
+      if (remaining > 0) return remaining;
+      this.data.paused = null;
+      this.prune(); this.persist(); this.report('connection_cooldown_complete');
+    }
     this.prune();
-    if (this.data.connections.length >= 8) { this.pause('unstable_connection'); throw unavailable(); }
+    if (this.data.connections.length >= 8) { this.pause('unstable_connection'); return RECONNECT_WINDOW; }
     return Math.max(0, this.data.nextConnectAt - this.now());
   }
   recordConnection() {

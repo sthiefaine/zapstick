@@ -88,9 +88,10 @@ export function createWhatsAppTransport({
   authDir, authKey, expectedNumber, soundEnabled = false, onClaim = async () => {}, onReceipt = async () => {}, onInbound = () => {},
   allowPairing = false, onQr, onState = noop, onDiagnostic = noop, paused = false,
   loadBaileys = loadBaileysPrivately, authStoreFactory = openAuthStore,
-  reconnect = true
+  reconnect = true, connectionTimeoutMs = 45_000
 }) {
-  let state = 'idle', stopped = false, socket, store, safety, baileys, connecting, reconnectTimer;
+  let state = 'idle', stopped = false, socket, store, safety, baileys, connecting, reconnectTimer, connectionTimer;
+  const handshakeTimeout = Number.isSafeInteger(connectionTimeoutMs) && connectionTimeoutMs > 0 ? connectionTimeoutMs : 45_000;
   let attempt = 0, connectedAt = 0, inboundPending = 0, textPending = 0, sendTail = Promise.resolve();
   let inboundTail = Promise.resolve();
   const sent = new Map();
@@ -106,6 +107,7 @@ export function createWhatsAppTransport({
   }
   function endSocket(target, reason) {
     if (!target) return;
+    if (socket === target) { clearTimeout(connectionTimer); connectionTimer = undefined; }
     removeHandlers(target);
     try { target.end(new Error(reason)); } catch {}
     if (socket === target) socket = undefined;
@@ -120,8 +122,8 @@ export function createWhatsAppTransport({
     let minimumWait = 0;
     try { minimumWait = safety?.connectionDelay() ?? 0; }
     catch { setState('paused'); return; }
-    if (attempt >= 8) { setState('error'); return; }
-    setState('reconnecting');
+    if (!safety && attempt >= 8) { setState('error'); return; }
+    setState(safety?.isPaused() ? 'cooldown' : 'reconnecting');
     const wait = Math.max(minimumWait, Math.min(30_000, 1000 * 2 ** attempt++)) + Math.floor(Math.random() * 500);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
@@ -146,15 +148,19 @@ export function createWhatsAppTransport({
     if (!store) store = authStoreFactory({ authDir, authKey, initAuthCreds: baileys.initAuthCreds, BufferJSON: baileys.BufferJSON, proto: baileys.proto });
     if (!safety) safety = new TransportSafety({read: () => store.readSafetyState?.(), write: value => store.saveSafetyState?.(value), onEvent: onDiagnostic});
     if (paused) safety.pause('operator');
-    if (safety.isPaused()) { setState('paused'); return; }
+    if (safety.isPaused() && safety.status().paused?.reason !== 'unstable_connection') { setState('paused'); return; }
     // QR-linked sessions persist `me`; Baileys' `registered` flag can remain
     // false. Use the same identity that its login handshake consumes.
     if (!privateJid(store.state.creds.me?.id) && !allowPairing) { setState('needs_pairing'); return; }
-    let wait;
-    try { wait = safety.connectionDelay(); }
-    catch { setState('paused'); return; }
-    if (wait) await sleep(wait, undefined, {signal: waiting.signal, ref: false});
-    if (stopped || safety.isPaused()) return;
+    for (;;) {
+      if (stopped) return;
+      let wait;
+      try { wait = safety.connectionDelay(); }
+      catch { setState('paused'); return; }
+      if (!wait) break;
+      setState(safety.isPaused() ? 'cooldown' : 'reconnecting');
+      await sleep(wait, undefined, {signal: waiting.signal, ref: false});
+    }
     safety.recordConnection();
     setState('connecting');
     const target = baileys.default({
@@ -166,6 +172,16 @@ export function createWhatsAppTransport({
       shouldIgnoreJid: jid => !privateJid(jid), getMessage: async () => undefined
     });
     socket = target;
+    // The SDK's connectTimeoutMs covers the WebSocket, not every authentication
+    // step. An open socket can otherwise leave this process 'connecting' forever.
+    connectionTimer = setTimeout(() => {
+      if (stopped || socket !== target || state !== 'connecting') return;
+      safety.report('connection_timeout', 408);
+      try { safety.failed({statusCode: 408}, {connection: true}); } catch {}
+      endSocket(target, 'WhatsApp authentication did not complete in time.');
+      setState('disconnected'); scheduleReconnect();
+    }, handshakeTimeout);
+    connectionTimer.unref();
     listen(target, 'creds.update', update => {
       Promise.resolve(store.saveCreds(update)).catch(() => {
         setState('error'); endSocket(target, 'WhatsApp session persistence failed.');
@@ -174,7 +190,11 @@ export function createWhatsAppTransport({
     listen(target, 'connection.update', update => {
       if (stopped || socket !== target) return;
       if (update.qr) {
-        if (allowPairing && typeof onQr === 'function') onQr(update.qr);
+        if (allowPairing && typeof onQr === 'function') {
+          // pair.mjs owns the longer private, interactive QR deadline.
+          clearTimeout(connectionTimer); connectionTimer = undefined;
+          onQr(update.qr);
+        }
         else { setState('needs_pairing'); endSocket(target, 'Private association is required.'); }
       }
       if (update.connection === 'open') {
@@ -183,7 +203,8 @@ export function createWhatsAppTransport({
           setState('wrong_account'); endSocket(target, 'The associated account does not match the configured bot.'); return;
         }
         // The persistent connection budget is not reset by a brief successful
-        // handshake. Repeated open/close cycles still trigger a manual hold.
+        // handshake. Repeated open/close cycles still trigger the cooldown.
+        clearTimeout(connectionTimer); connectionTimer = undefined;
         safety.connected(); attempt = 0; connectedAt = Math.floor(Date.now() / 1000); setState('connected');
       } else if (update.connection === 'close') {
         try { safety.failed(update.lastDisconnect?.error, {connection: true}); } catch {}
