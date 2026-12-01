@@ -24,6 +24,7 @@ async function fixture(t, options = {}) {
   const authStore = { state: { creds: options.creds ?? { registered: false, me: { id: '33000000000@s.whatsapp.net' } }, keys: {} }, async saveCreds(update) { Object.assign(this.state.creds, update); }, close() { closed++; } };
   const fake = {
     ...sdk,
+    async fetchLatestWaWebVersion() { return {version: sdk.DEFAULT_CONNECTION_CONFIG.version, isLatest: true}; },
     default(value) {
       config = value;
       const socket = { ev: new EventEmitter(), user: { id: '33000000000@s.whatsapp.net', lid: '33000000000@lid' },

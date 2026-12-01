@@ -7,7 +7,7 @@ import {downloadIncomingMedia} from './incoming-media.mjs';
 import { loadBaileysPrivately } from './private-console.mjs';
 import {botLocale} from './bot-copy.mjs';
 import {decodePollChoice, validPollChoices, pollJid} from './bot-polls.mjs';
-import {TransportSafety} from './transport-safety.mjs';
+import {TransportSafety, protocolStatus} from './transport-safety.mjs';
 
 const noop = () => {};
 const silentLogger = { level: 'silent', trace: noop, debug: noop, info: noop, warn: noop, error: noop, fatal: noop, child() { return this; } };
@@ -93,6 +93,7 @@ export function createWhatsAppTransport({
   let state = 'idle', stopped = false, socket, store, safety, baileys, connecting, reconnectTimer, connectionTimer;
   const handshakeTimeout = Number.isSafeInteger(connectionTimeoutMs) && connectionTimeoutMs > 0 ? connectionTimeoutMs : 45_000;
   let attempt = 0, connectedAt = 0, inboundPending = 0, textPending = 0, sendTail = Promise.resolve();
+  let webVersion, webVersionFetchedAt = 0;
   let inboundTail = Promise.resolve();
   const sent = new Map();
   const waiting = new AbortController();
@@ -116,6 +117,21 @@ export function createWhatsAppTransport({
     target.ev.on(event, handler);
     const entries = handlers.get(target) ?? [];
     entries.push([event, handler]); handlers.set(target, entries);
+  }
+  async function resolveWebVersion() {
+    if (webVersionFetchedAt && Date.now() - webVersionFetchedAt < 6 * 60 * 60_000) return webVersion;
+    webVersion ??= baileys.DEFAULT_CONNECTION_CONFIG?.version;
+    if (typeof baileys.fetchLatestWaWebVersion !== 'function') return webVersion;
+    try {
+      const result = await baileys.fetchLatestWaWebVersion({signal: AbortSignal.any([waiting.signal, AbortSignal.timeout(8_000)])});
+      if (result.isLatest && Array.isArray(result.version) && result.version.length === 3
+        && result.version.every(value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff)) {
+        webVersion = [...result.version];
+        safety.report('web_version_live');
+      } else safety.report('web_version_fallback');
+    } catch { safety.report('web_version_fallback'); }
+    webVersionFetchedAt = Date.now();
+    return webVersion;
   }
   function scheduleReconnect() {
     if (stopped || !reconnect || reconnectTimer) return;
@@ -161,10 +177,13 @@ export function createWhatsAppTransport({
       setState(safety.isPaused() ? 'cooldown' : 'reconnecting');
       await sleep(wait, undefined, {signal: waiting.signal, ref: false});
     }
+    const version = await resolveWebVersion();
+    if (stopped) return;
     safety.recordConnection();
     setState('connecting');
     const target = baileys.default({
       auth: store.state, logger: silentLogger, printQRInTerminal: false,
+      ...(version ? {version} : {}),
       browser: baileys.Browsers?.ubuntu?.('Zapstick') ?? ['Zapstick', 'Chrome', '1.0.0'],
       syncFullHistory: false, shouldSyncHistoryMessage: () => false,
       markOnlineOnConnect: false, emitOwnEvents: false, enableRecentMessageCache: false,
@@ -207,6 +226,9 @@ export function createWhatsAppTransport({
         clearTimeout(connectionTimer); connectionTimer = undefined;
         safety.connected(); attempt = 0; connectedAt = Math.floor(Date.now() / 1000); setState('connected');
       } else if (update.connection === 'close') {
+        // A 405 can reject a stale advertised client revision. Refresh the
+        // official Web manifest on the next already-budgeted attempt.
+        if (protocolStatus(update.lastDisconnect?.error) === 405) webVersionFetchedAt = 0;
         try { safety.failed(update.lastDisconnect?.error, {connection: true}); } catch {}
         endSocket(target, 'WhatsApp connection closed.');
         setState('disconnected');

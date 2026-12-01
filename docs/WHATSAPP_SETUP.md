@@ -180,6 +180,8 @@ Les codes 401/440, 403/411/463 et 429 imposent une pause persistante ; une ferme
 
 Une tentative qui reste en « connexion en cours » sans aboutir est interrompue après 45 secondes, puis suit ce même mécanisme borné de reconnexion. L'ouverture réussie, une fermeture et l'arrêt du service annulent ce délai. L'association privée par QR conserve son propre délai de trois minutes pour le scan. Aucune session ni clé n'est effacée pour récupérer une panne réseau.
 
+Le service résout la révision du client Web depuis le manifeste officiel WhatsApp avant la connexion, avec un délai maximal de huit secondes et un cache mémoire de six heures. Un refus 405 invalide ce cache pour la prochaine tentative déjà soumise au budget de connexion. Si le manifeste est inaccessible ou invalide, la dernière révision connue ou celle fournie par la dépendance sert de repli ; seuls les codes de source du manifeste sont journalisés, sans session ni clés.
+
 Pour suspendre explicitement le service : `WHATSAPP_BRIDGE_PAUSED=true` à l'exécution du service privé, ou `WHATSAPP_BOT_PAUSED=true` avec le Compose optionnel. Le service HTTP et son nettoyage restent actifs, mais aucun socket WhatsApp n'est créé. Cette pause est mémorisée : retirer seulement la variable ne reprend pas la connexion.
 
 L'administrateur peut inspecter ou gérer cette garde **hors ligne, après arrêt du service qui possède la session** :
