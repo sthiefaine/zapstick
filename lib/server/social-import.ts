@@ -3,7 +3,7 @@ import {InstagramImportError,instagramMediaUrl,resolveInstagramMedia} from './in
 
 /** Only public Instagram/TikTok posts are resolved by the private Cobalt service. */
 export const SOCIAL_IMPORT_LIMITS=Object.freeze({requestBytes:2048,jsonBytes:64*1024,mediaBytes:20*1024*1024,timeoutMs:25_000,ticketMs:90_000,concurrent:2,tickets:128,items:20});
-type Code='invalid_url'|'unavailable'|'too_large'|'timeout'|'busy'|'not_media'|'expired';
+type Code='invalid_url'|'unavailable'|'too_large'|'timeout'|'busy'|'not_media'|'expired'|'story_auth_required'|'story_unavailable';
 class ImportError extends Error { constructor(readonly code:Code){super(code);} }
 type Ticket={url:string;name:string;kind:'image'|'video';expiresAt:number;provider?:'instagram'};
 type ResolvedMedia={url:string;name:string;mime:string;thumbnail?:string;provider?:'instagram'};
@@ -11,7 +11,7 @@ type State={tickets:Map<string,Ticket>;active:number;tokens:number;updated:numbe
 type Environment=Record<string,string|undefined>;
 type Options={fetcher?:typeof fetch;env?:()=>Environment;state?:State;clock?:()=>number};
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Cross-Origin-Resource-Policy':'same-origin'};
-const statuses:Record<Code,number>={invalid_url:400,unavailable:502,too_large:413,timeout:504,busy:429,not_media:415,expired:410};
+const statuses:Record<Code,number>={invalid_url:400,unavailable:502,too_large:413,timeout:504,busy:429,not_media:415,expired:410,story_auth_required:422,story_unavailable:502};
 const fail=(code:Code):never=>{throw new ImportError(code);};
 const ticketPath=/^\/api\/import\/media\/([A-Za-z0-9_-]{32})$/;
 const newState=():State=>({tickets:new Map(),active:0,tokens:4,updated:Date.now()});
@@ -23,7 +23,7 @@ export function validateSocialPost(raw:string):{url:URL;service:'instagram'|'tik
   let url:URL;try{url=new URL(raw);}catch{return fail('invalid_url');}
   if(url.protocol!=='https:'||url.username||url.password||url.port||/%(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)/i.test(url.pathname))return fail('invalid_url');
   let service:'instagram'|'tiktok';
-  if(['instagram.com','www.instagram.com'].includes(url.hostname)&&/^\/(?:p|reel|reels|tv|share)\/[A-Za-z0-9_-]{5,64}\/?$/.test(url.pathname)){
+  if(['instagram.com','www.instagram.com'].includes(url.hostname)&&(/^\/(?:p|reel|reels|tv|share)\/[A-Za-z0-9_-]{5,64}\/?$/.test(url.pathname)||/^\/stories\/(?!highlights\/)[A-Za-z0-9_.]{1,30}\/\d{10,25}\/?$/.test(url.pathname))){
     service='instagram';url.hostname='www.instagram.com';
   }else if(['tiktok.com','www.tiktok.com'].includes(url.hostname)&&/^\/(?:@[A-Za-z0-9_.-]{1,100}\/(?:video|photo)\/\d{10,25}|t\/[A-Za-z0-9_-]{5,32})\/?$/.test(url.pathname)){
     service='tiktok';url.hostname='www.tiktok.com';
@@ -79,7 +79,11 @@ async function resolveCobalt(source:{url:URL;service:'instagram'|'tiktok'},confi
   const response=await fetcher(config.origin.href,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',...(config.key?{Authorization:`Api-Key ${config.key}`}:{})},body:JSON.stringify({url:source.url.href,alwaysProxy:true,videoQuality:'480',downloadMode:'auto',localProcessing:'disabled',disableMetadata:true}),redirect:'error',cache:'no-store',signal});
   if(!response.ok){void response.body?.cancel().catch(()=>{});return fail(response.status===429?'busy':'unavailable');}
   const data=JSON.parse(new TextDecoder().decode(await limited(response.body,SOCIAL_IMPORT_LIMITS.jsonBytes,signal)));
-  if(!data||typeof data!=='object'||data.status==='error')return fail('unavailable');
+  if(!data||typeof data!=='object')return fail('unavailable');
+  if(data.status==='error'){
+    if(source.service==='instagram'&&source.url.pathname.startsWith('/stories/'))return fail(typeof data.error?.code==='string'&&/(?:^|\.)link\.unsupported$/.test(data.error.code)?'story_auth_required':'story_unavailable');
+    return fail('unavailable');
+  }
   const items=data.status==='picker'&&Array.isArray(data.picker)?data.picker:data.status==='tunnel'?[data]:[];
   if(!items.length||items.length>SOCIAL_IMPORT_LIMITS.items)return fail('not_media');
   const resolved:ResolvedMedia[]=items.map((item:{url?:unknown;filename?:unknown;type?:unknown;thumb?:unknown},index:number)=>{
@@ -115,6 +119,12 @@ export function createSocialImportHandler({fetcher=fetch,env=()=>process.env,sta
         let resolved:ResolvedMedia[];
         try{resolved=await resolveCobalt(source,cobaltConfig(environment),fetcher,signal);}
         catch(error){
+          // Stories use Cobalt's dedicated resolver. The post-only fallback
+          // cannot unlock a story that Instagram requires a session to view.
+          if(source.service==='instagram'&&source.url.pathname.startsWith('/stories/')){
+            if(error instanceof ImportError&&['busy','too_large','timeout','story_auth_required'].includes(error.code))throw error;
+            return fail('story_unavailable');
+          }
           if(source.service!=='instagram'||signal.aborted||error instanceof ImportError&&['busy','too_large','timeout'].includes(error.code))throw error;
           resolved=await resolveInstagramMedia(source.url,signal,environment.INSTAGRAM_DOWNLOADER);
         }

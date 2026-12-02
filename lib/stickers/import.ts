@@ -2,6 +2,8 @@ import {allowedMedia,isImportedMedia,limitedBody} from './remote';
 export type RemoteMedia={url:string;name:string;mime:string;thumbnail?:string};
 const supportedTypes=['image/jpeg','image/png','image/gif','image/webp','video/mp4','video/webm'];
 function socialError(code?:string):Error{
+ if(code==='story_auth_required')return new Error('Instagram demande une connexion pour accéder à cette story, même si le compte est public. Importe son fichier depuis ton appareil.');
+ if(code==='story_unavailable')return new Error('Cette story est expirée ou Instagram bloque son accès. Importe son fichier depuis ton appareil.');
  if(code==='busy')return new Error('Trop d’imports en cours. Réessaie dans un instant.');
  if(code==='too_large')return new Error('Ce média dépasse 20 Mo.');
  if(code==='timeout')return new Error('L’import prend trop de temps. Importe le fichier depuis ton appareil.');
