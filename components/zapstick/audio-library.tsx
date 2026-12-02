@@ -3,7 +3,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {BookmarkPlus, Check, Link as LinkIcon, LoaderCircle, Mic, Music2, Pencil, Play, Plus, Square, Trash2, Upload, X} from 'lucide-react';
 import {usePreferences} from '@/components/preferences-provider';
-import {decodeAudio, registerAudioWork, type AudioTrack} from '@/lib/stickers/audio';
+import {decodeAudio, registerAudioWork, renderAudio, encodeWav, type AudioTrack, type AudioRecipe} from '@/lib/stickers/audio';
 import {AUDIO_LIBRARY_CHANGED, loadAudioLibrary, removeSavedAudio, renameSavedAudio, saveAudioToLibrary, type SavedAudio} from '@/lib/stickers/audio-library';
 import {importAudioUrl} from '@/lib/stickers/audio-url';
 import {createMicrophoneSession,type MicrophoneState} from '@/lib/stickers/microphone';
@@ -12,14 +12,21 @@ import './audio-library.css';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Impossible d’enregistrer ce son sur cet appareil.';
 
-export function SaveAudioButton({track, disabled = false, onError}: {track: AudioTrack; disabled?: boolean; onError: (message: string) => void}) {
+export function SaveAudioButton({track, recipe, duration, disabled = false, onError}: {track: AudioTrack; recipe?: AudioRecipe; duration?: number; disabled?: boolean; onError: (message: string) => void}) {
   const {t} = usePreferences(), operation = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState(false), [saved, setSaved] = useState<Blob | null>(null);
-  useEffect(() => { setSaving(false); setSaved(null); return () => { operation.current?.abort(); operation.current = null; }; }, [track.blob]);
+  const excerptKey=track.sourceDuration!==undefined&&recipe?`${recipe.start}:${duration}`:'';
+  useEffect(() => { setSaving(false); setSaved(null); return () => { operation.current?.abort(); operation.current = null; }; }, [track.blob,excerptKey]);
   async function save() {
     if (disabled || operation.current || saved === track.blob) return;
     const controller = new AbortController(); operation.current = controller; setSaving(true);
-    try { await saveAudioToLibrary(track, track.name, controller.signal); if (!controller.signal.aborted) setSaved(track.blob); }
+    try {
+      // Reusing a passage from a long video must store that passage, rather
+      // than keeping the entire video as a supposedly short library sound.
+      let selected=track;
+      if(track.sourceDuration!==undefined&&recipe&&duration){const buffer=renderAudio(track,{...recipe,offset:0,volume:1,duration},duration);selected={blob:encodeWav(buffer),buffer,name:track.name,source:'file'};}
+      await saveAudioToLibrary(selected, track.name, controller.signal); if (!controller.signal.aborted) setSaved(track.blob);
+    }
     catch (error) { if (!controller.signal.aborted) onError(message(error)); }
     finally { if (operation.current === controller) { operation.current = null; setSaving(false); } }
   }

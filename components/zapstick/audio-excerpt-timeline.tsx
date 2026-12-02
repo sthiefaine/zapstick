@@ -6,7 +6,7 @@ import {formatTimelineTime} from '@/lib/stickers/timeline';
 import {moveAudioExcerpt,moveAudioExcerptHandle,normalizeAudioExcerpt,type AudioExcerpt,type AudioExcerptEdge} from '@/lib/stickers/audio-timeline';
 import styles from './audio-excerpt-timeline.module.css';
 
-type Props={buffer:AudioBuffer;selection:AudioExcerpt;maximum:number;trackNumber:number;disabled:boolean;onChange:(selection:AudioExcerpt)=>void};
+type Props={buffer:AudioBuffer;sourceDuration?:number;bufferStart?:number;selection:AudioExcerpt;maximum:number;trackNumber:number;disabled:boolean;onChange:(selection:AudioExcerpt)=>void};
 type Drag={pointer:number;kind:AudioExcerptEdge|'region';x:number;selection:AudioExcerpt};
 
 function PreciseTime({value,max,label,disabled,onChange}:{value:number;max:number;label:string;disabled:boolean;onChange:(value:number)=>void}){
@@ -16,15 +16,15 @@ function PreciseTime({value,max,label,disabled,onChange}:{value:number;max:numbe
 }
 
 /** The complete source waveform trims an excerpt; the two montage blocks place it. */
-export function AudioExcerptTimeline({buffer,selection,maximum,trackNumber,disabled,onChange}:Props){
+export function AudioExcerptTimeline({buffer,sourceDuration=buffer.duration,bufferStart=0,selection,maximum,trackNumber,disabled,onChange}:Props){
  const {t,locale}=usePreferences(),help=useId(),track=useRef<HTMLDivElement>(null),drag=useRef<Drag|null>(null);
- const total=buffer.duration,current=normalizeAudioExcerpt(total,selection,maximum),end=current.start+current.duration;
+ const total=sourceDuration,current=normalizeAudioExcerpt(total,selection,maximum),end=current.start+current.duration;
  const blocked=disabled||!current.duration,percent=(time:number)=>total?Math.max(0,Math.min(100,time/total*100)):0;
  const seconds=(value:number)=>new Intl.NumberFormat(locale,{maximumFractionDigits:2}).format(value);
  const peaks=useMemo(()=>{
-  const channels=Array.from({length:buffer.numberOfChannels},(_,channel)=>buffer.getChannelData(channel)),step=Math.max(1,Math.floor(buffer.length/80));
-  return Array.from({length:80},(_,index)=>{let peak=0;for(let sample=index*step;sample<Math.min(buffer.length,(index+1)*step);sample+=Math.max(1,Math.floor(step/48)))for(const channel of channels)peak=Math.max(peak,Math.abs(channel[sample]??0));return peak;});
- },[buffer]);
+  const channels=Array.from({length:buffer.numberOfChannels},(_,channel)=>buffer.getChannelData(channel));
+  return Array.from({length:80},(_,index)=>{let peak=0;const from=Math.max(0,Math.floor((index/80*total-bufferStart)*buffer.sampleRate)),to=Math.min(buffer.length,Math.ceil(((index+1)/80*total-bufferStart)*buffer.sampleRate)),step=Math.max(1,Math.floor((to-from)/48));for(let sample=from;sample<to;sample+=step)for(const channel of channels)peak=Math.max(peak,Math.abs(channel[sample]??0));return peak;});
+ },[buffer,total,bufferStart]);
  const largest=Math.max(.01,...peaks);
  function down(event:PointerEvent<HTMLButtonElement>,kind:Drag['kind']){
   if(blocked)return;

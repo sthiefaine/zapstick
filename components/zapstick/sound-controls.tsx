@@ -2,7 +2,7 @@
 import {useMemo,useRef,useState,type PointerEvent} from 'react';
 import {Mic,Square,Upload,Volume2,VolumeX,Trash2,LoaderCircle,Video,Plus,Play,Pause,Headphones,Scissors,Link as LinkIcon,Music2} from 'lucide-react';
 import {usePreferences} from '@/components/preferences-provider';
-import {planAudioWindow,type AudioTrack,type AudioRecipe} from '@/lib/stickers/audio';
+import {planTrackAudioWindow,audioSourceDuration,type AudioTrack,type AudioRecipe} from '@/lib/stickers/audio';
 import {useAudioAudition} from './use-audio-audition';
 import {AudioExcerptTimeline} from './audio-excerpt-timeline';
 import {AudioLibrary,SaveAudioButton} from './audio-library';
@@ -14,7 +14,7 @@ type Props={editor:ReturnType<typeof useSoundEditor>;recipes:readonly AudioRecip
 type ClipProps={track:AudioTrack;recipe:AudioRecipe;index:SoundSlot;length:number;currentTime:number;selected:boolean;disabled:boolean;snap:number;onSelect:()=>void;onMove:(value:number)=>void};
 function SoundClip({track,recipe,index,length,currentTime,selected,disabled,snap,onSelect,onMove}:ClipProps){
  const {t}=usePreferences(),lane=useRef<HTMLDivElement>(null),drag=useRef<{x:number;offset:number}|null>(null);
- const plan=planAudioWindow(track.buffer.length,track.buffer.sampleRate,recipe,length);
+ const plan=planTrackAudioWindow(track,recipe,length);
  const peaks=useMemo(()=>{
   const data=track.buffer.getChannelData(0),step=Math.max(1,Math.floor(plan.count/32));
   return Array.from({length:32},(_,i)=>{let peak=0;for(let j=0;j<step;j+=Math.max(1,Math.floor(step/16)))peak=Math.max(peak,Math.abs(data[plan.sourceStart+i*step+j]??0));return peak;});
@@ -38,9 +38,9 @@ export function SoundControls({editor:e,recipes,length,maximumLength=length,curr
  const linkOpen=linkSlot===selected,libraryOpen=librarySlot===selected;
  const seconds=(value:number)=>new Intl.NumberFormat(locale,{maximumFractionDigits:2}).format(value);
  const first=recipes[0]??e.recipes[0],second=recipes[1]??e.recipes[1];
- const firstEnd=Math.max(0,first.offset+Math.min(first.duration??length,Math.max(0,(e.tracks[0]?.buffer.duration??0)-first.start)));
+ const firstEnd=Math.max(0,first.offset+Math.min(first.duration??length,Math.max(0,(e.tracks[0]?audioSourceDuration(e.tracks[0]):0)-first.start)));
  const sequential=!!e.tracks[0]&&!!e.tracks[1]&&firstEnd>0&&Math.abs(second.offset-firstEnd)<.015;
- const sourceRemaining=track?Math.max(0,track.buffer.duration-Math.max(0,recipe.start)):0;
+ const sourceRemaining=track?Math.max(0,audioSourceDuration(track)-Math.max(0,recipe.start)):0;
  const excerptLimit=Math.max(0,maximumLength-Math.max(0,recipe.offset)-(selected===0&&sequential ? .05 : 0));
  const maxDuration=Math.min(sourceRemaining,excerptLimit);
  const clipDuration=Math.min(maxDuration,Math.max(0,recipe.duration??maxDuration));
@@ -51,9 +51,9 @@ export function SoundControls({editor:e,recipes,length,maximumLength=length,curr
  }
  function changeExcerpt(start:number,duration:number){
   if(!track)return;
-  const minimum=Math.min(.01,track.buffer.duration,excerptLimit);if(!minimum)return;
-  const bounded=Math.max(0,Math.min(track.buffer.duration-minimum,start));
-  const next={...recipe,start:bounded,duration:Math.max(minimum,Math.min(duration,excerptLimit,track.buffer.duration-bounded)),...(track.source==='original'&&!track.compositionBound?{sourcePinned:true}:{})};
+  const total=audioSourceDuration(track),minimum=Math.min(.01,total,excerptLimit);if(!minimum)return;
+  const bounded=Math.max(0,Math.min(total-minimum,start));
+  const next={...recipe,start:bounded,duration:Math.max(minimum,Math.min(duration,excerptLimit,total-bounded)),...(track.source==='original'&&!track.compositionBound?{sourcePinned:true}:{})};
   write(selected,next);
  }
  const chooseFile=(index:SoundSlot)=>{audition.stop();setLinkSlot(null);setLibrarySlot(null);e.select(index);fileTarget.current=index;file.current?.click();};
@@ -72,7 +72,7 @@ export function SoundControls({editor:e,recipes,length,maximumLength=length,curr
     const item=e.tracks[index],plan=recipes[index]??e.recipes[index],active=selected===index;
     return <div key={index} className={`sound-row${active?' is-selected':''}`}>
      <button className="sound-row-label" type="button" aria-pressed={active} aria-label={t('Sélectionner la piste {number}',{number:index+1})} disabled={disabled||busy} onClick={()=>{audition.stop();e.select(index);}}>{t('Son {number}',{number:index+1})}</button>
-     {item?<><SoundClip track={item} recipe={plan} index={index} length={length} currentTime={currentTime} selected={active} disabled={disabled||busy} snap={index===1?firstEnd:0} onSelect={()=>e.select(index)} onMove={offset=>write(index,{...plan,offset,...(index===1?{afterPrevious:false}:{}),duration:plan.duration??Math.min(length,item.buffer.duration-plan.start)})}/><button className="sound-row-remove action-icon" data-action="delete" type="button" title={t('Retirer le son de la piste {number}',{number:index+1})} aria-label={t('Retirer le son de la piste {number}',{number:index+1})} disabled={disabled||busy} onClick={async()=>{if(await confirm({title:t('Retirer le son de la piste {number}',{number:index+1}),description:t('Supprimer « {name} » ?',{name:item.name})})){audition.stop();e.remove(index);}}}><Trash2 size={18}/></button></>:<button className="sound-add" data-action="save" type="button" disabled={disabled||busy} aria-label={t('Ajouter un son à la piste {number}',{number:index+1})} onClick={()=>{audition.stop();e.select(index);}}><Plus size={17}/>{t('Ajouter un son')}</button>}
+     {item?<><SoundClip track={item} recipe={plan} index={index} length={length} currentTime={currentTime} selected={active} disabled={disabled||busy} snap={index===1?firstEnd:0} onSelect={()=>e.select(index)} onMove={offset=>write(index,{...plan,offset,...(index===1?{afterPrevious:false}:{}),duration:plan.duration??Math.min(length,audioSourceDuration(item)-plan.start)})}/><button className="sound-row-remove action-icon" data-action="delete" type="button" title={t('Retirer le son de la piste {number}',{number:index+1})} aria-label={t('Retirer le son de la piste {number}',{number:index+1})} disabled={disabled||busy} onClick={async()=>{if(await confirm({title:t('Retirer le son de la piste {number}',{number:index+1}),description:t('Supprimer « {name} » ?',{name:item.name})})){audition.stop();e.remove(index);}}}><Trash2 size={18}/></button></>:<button className="sound-add" data-action="save" type="button" disabled={disabled||busy} aria-label={t('Ajouter un son à la piste {number}',{number:index+1})} onClick={()=>{audition.stop();e.select(index);}}><Plus size={17}/>{t('Ajouter un son')}</button>}
     </div>;
    })}
   </div>
@@ -83,12 +83,12 @@ export function SoundControls({editor:e,recipes,length,maximumLength=length,curr
    <label className="sr-only" htmlFor={`sound-link-${selected}`}>{t('Lien audio')}</label><input id={`sound-link-${selected}`} type="url" inputMode="url" autoComplete="off" maxLength={2048} required placeholder={t('Lien audio ou MyInstants')} value={links[selected]} disabled={disabled||busy} onChange={event=>{const value=event.target.value;setLinks(values=>selected===0?[value,values[1]]:[values[0],value]);}}/><button type="submit" disabled={disabled||busy||!links[selected].trim()}>{t('Importer')}</button>
   </form>:null}
   <input hidden ref={file} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.aac,.webm" onChange={event=>{const next=event.target.files?.[0];event.target.value='';if(next)void e.chooseFile(next,fileTarget.current);}}/>
-  {e.pending?<div className="sound-status" role="status"><LoaderCircle size={17} className="spin"/><span>{t('Chargement du son…')}</span><button className="quiet-button" onClick={e.cancel}>{t('Annuler')}</button></div>:null}
+  {e.pending?<div className="sound-status" role="status"><LoaderCircle size={17} className="spin"/><span>{t('Chargement du son…')}</span>{!e.refreshing?<button className="quiet-button" onClick={e.cancel}>{t('Annuler')}</button>:null}</div>:null}
   {capture?<div className="sound-recording"><span role="status">{e.microphone==='waiting'?t('En attente du microphone…'):<>{t('Enregistrement…')} <strong>{seconds(e.elapsed)} / 6 s</strong></>}</span><button className="button secondary" onClick={e.microphone==='recording'?e.stop:e.cancel}>{e.microphone==='recording'?<><Square size={15}/>{t('Arrêter')}</>:t('Annuler')}</button>{e.microphone==='recording'?<button className="quiet-button" onClick={e.cancel}>{t('Annuler')}</button>:null}</div>:null}
   {track&&!libraryOpen?<div className="sound-selected-controls" role="group" aria-label={t('Réglages de la piste {number}',{number})}>
-   {track.source!=='library'?<SaveAudioButton key={track.blob.size+':'+track.name} track={track} disabled={disabled||busy} onError={onError}/>:null}
+   {track.source!=='library'?<SaveAudioButton key={track.blob.size+':'+track.name} track={track} recipe={recipe} duration={clipDuration} disabled={disabled||busy||!e.excerptsReady||!clipDuration} onError={onError}/>:null}
    <div className="sound-excerpt-heading"><strong><Scissors size={16}/>{t('Extrait à utiliser')}</strong><button type="button" disabled={disabled||busy||!clipDuration} onClick={()=>void audition.toggle()} aria-pressed={audition.listening}>{audition.listening?<Square size={15}/>:<Headphones size={16}/>}<span>{audition.listening?t('Arrêter'):t('Écouter l’extrait')}</span></button></div>
-   <AudioExcerptTimeline key={`${selected}:${track.name}:${track.blob.size}:${track.buffer.duration}`} buffer={track.buffer} selection={{start:recipe.start,duration:clipDuration}} maximum={excerptLimit} trackNumber={number} disabled={disabled||busy} onChange={value=>changeExcerpt(value.start,value.duration)}/>
+   <AudioExcerptTimeline key={`${selected}:${track.name}:${track.blob.size}:${track.buffer.duration}`} buffer={track.buffer} sourceDuration={audioSourceDuration(track)} bufferStart={track.bufferStart} selection={{start:recipe.start,duration:clipDuration}} maximum={excerptLimit} trackNumber={number} disabled={disabled||busy} onChange={value=>changeExcerpt(value.start,value.duration)}/>
    <div className="sound-placement" role="group" aria-label={t('Placer le son')}><button type="button" aria-pressed={Math.abs(recipe.offset)<.015} disabled={disabled||busy} onClick={()=>write(selected,{...recipe,offset:0,afterPrevious:false})}>{t('Au début')}</button>{selected===1&&e.tracks[0]?<button type="button" aria-pressed={sequential} disabled={disabled||busy} onClick={e.sequence}>{t('Après le son 1')}</button>:null}<output>{t('À {time} s dans le sticker',{time:seconds(recipe.offset)})}</output></div>
    <details className="sound-more"><summary>{t('Volume')}</summary><div className="sound-levels" role="group" aria-label={t('Volume de la piste {number}',{number})}>{[.25,.5,1].map(volume=><button key={volume} type="button" aria-pressed={recipe.volume===volume} disabled={disabled||busy} onClick={()=>write(selected,{...recipe,volume})}>{Math.round(volume*100)} %</button>)}<button type="button" aria-label={recipe.volume?t('Couper la piste {number}',{number}):t('Réactiver la piste {number}',{number})} aria-pressed={!recipe.volume} disabled={disabled||busy} onClick={()=>write(selected,{...recipe,volume:recipe.volume?0:1})}>{recipe.volume?<Volume2 size={17}/>:<VolumeX size={17}/>}</button></div></details>
   </div>:null}

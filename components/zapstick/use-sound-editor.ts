@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {Sticker} from '@/lib/stickers/types';
-import {decodeAudio,defaultAudioRecipe,sequenceAudioRecipes,type AudioTrack,type AudioRecipe} from '@/lib/stickers/audio';
+import {decodeAudio,defaultAudioRecipe,sequenceAudioRecipes,resolveAudioRecipes,hasAudioExcerpt,type AudioTrack,type AudioRecipe} from '@/lib/stickers/audio';
 import {createMicrophoneSession,type MicrophoneState} from '@/lib/stickers/microphone';
 import {importAudioUrl} from '@/lib/stickers/audio-url';
 
@@ -15,6 +15,7 @@ const audioMessage=(error:unknown)=>error instanceof Error?error.message:'Audio 
 export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>void,onError:(message:string)=>void,visualStart=0,length=3){
  const [tracks,setTracks]=useState<Pair<AudioTrack|null>>([null,null]),[recipes,setRecipes]=useState<Pair<AudioRecipe>>(emptyRecipes),[selected,setSelected]=useState<SoundSlot>(0);
  const [pending,setPending]=useState(false),[microphone,setMicrophone]=useState<MicrophoneState>('idle'),[elapsed,setElapsed]=useState(0),[originalAvailable,setOriginalAvailable]=useState<Pair<boolean>>([false,false]),[busySlot,setBusySlot]=useState<SoundSlot|null>(null);
+ const [refreshing,setRefreshing]=useState(false),excerptOperation=useRef<AbortController|null>(null);
  const original=useRef<Pair<Blob|null>>([null,null]),operation=useRef<{controller:AbortController;index:SoundSlot}|null>(null),mic=useRef<ReturnType<typeof createMicrophoneSession>|null>(null);
  const callbacks=useRef({onPause,onError});
  const latest=useRef({tracks,recipes,visualStart,length});
@@ -26,7 +27,7 @@ export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>voi
   if(index===1||nextRecipes[1].afterPrevious)nextRecipes=sequenceAudioRecipes(nextTracks,nextRecipes,state.visualStart,state.length);
   setTracks(nextTracks);setRecipes(nextRecipes);
  },[]);
- const cancel=useCallback(()=>{operation.current?.controller.abort();operation.current=null;mic.current?.cancel();mic.current=null;setPending(false);setMicrophone('idle');setBusySlot(null);},[]);
+ const cancel=useCallback(()=>{operation.current?.controller.abort();operation.current=null;excerptOperation.current?.abort();excerptOperation.current=null;setRefreshing(false);mic.current?.cancel();mic.current=null;setPending(false);setMicrophone('idle');setBusySlot(null);},[]);
  const beginLoad=useCallback(async(resolve:(signal:AbortSignal)=>Promise<AudioTrack>,index:SoundSlot)=>{
   if(operation.current)return;
   const controller=new AbortController();operation.current={controller,index};
@@ -37,7 +38,7 @@ export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>voi
   }catch(error){if(!controller.signal.aborted)callbacks.current.onError(audioMessage(error));}
   finally{if(operation.current?.controller===controller){operation.current=null;setPending(false);setBusySlot(null);}}
  },[installTrack]);
- const load=useCallback((blob:Blob,name:string,source:AudioTrack['source'],index:SoundSlot)=>beginLoad(signal=>decodeAudio(blob,{name:name.replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,120),source,signal}),index),[beginLoad]);
+ const load=useCallback((blob:Blob,name:string,source:AudioTrack['source'],index:SoundSlot)=>beginLoad(signal=>decodeAudio(blob,{name:name.replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,120),source,signal,start:latest.current.visualStart}),index),[beginLoad]);
  useEffect(()=>{
   // Only a new draft identity replaces these sessions. A cutout swaps its visual
   // Blob under the same identity and must keep both audio sources and recipes.
@@ -72,7 +73,7 @@ export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>voi
    // Choose the video's audio once on import, before a user can save a silent
    // conversion. GIF-like MP4s often have no audio track: that is a normal case.
    const controller=new AbortController();operation.current={controller,index:0};setPending(true);setBusySlot(0);
-   void decodeAudio(video,{name:draft?.name??'Original',source:'original',signal:controller.signal}).then(track=>{
+   void decodeAudio(video,{name:draft?.name??'Original',source:'original',signal:controller.signal,start:latest.current.visualStart}).then(track=>{
     if(controller.signal.aborted)return;
     callbacks.current.onPause();setTracks([track,null]);
    }).catch(error=>{
@@ -84,6 +85,26 @@ export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>voi
   return cancel;
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[draft?.id,cancel]);
+ const effectiveRecipes=resolveAudioRecipes(tracks,recipes,visualStart,length);
+ const excerptsReady=tracks.every((track,index)=>!track||hasAudioExcerpt(track,effectiveRecipes[index],length));
+ useEffect(()=>{
+  if(!active||pending)return;
+  const resolved=resolveAudioRecipes(tracks,recipes,visualStart,length);
+  const index=tracks.findIndex((track,i)=>track?.sourceDuration!==undefined&&!hasAudioExcerpt(track,resolved[i],length));
+  if(index<0)return;
+  const track=tracks[index]!;const controller=new AbortController();excerptOperation.current=controller;
+  // Keep the same source and recipe when moving the video selection. Only the
+  // nearby decoded sound is replaced, rather than loading minutes of PCM.
+  const timer=setTimeout(()=>{
+   setRefreshing(true);
+   void decodeAudio(track.blob,{name:track.name,source:track.source,start:Math.max(0,resolved[index].start),signal:controller.signal}).then(next=>{
+    if(!controller.signal.aborted)setTracks(values=>values[index]===track?replaceSlot(values,index as SoundSlot,next):values);
+   }).catch(error=>{
+    if(!controller.signal.aborted){callbacks.current.onError(audioMessage(error));setTracks(values=>values[index]===track?replaceSlot(values,index as SoundSlot,null):values);}
+   }).finally(()=>{if(excerptOperation.current===controller){excerptOperation.current=null;setRefreshing(false);}});
+  },150);
+  return()=>{clearTimeout(timer);controller.abort();if(excerptOperation.current===controller){excerptOperation.current=null;setRefreshing(false);}};
+ },[active,pending,tracks,recipes,visualStart,length]);
  useEffect(()=>{
   // Hidden editors stay mounted, so navigation must explicitly end capture.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -104,7 +125,7 @@ export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>voi
   finally{if(operation.current?.controller===controller){operation.current=null;mic.current=null;setPending(false);setMicrophone('idle');setBusySlot(null);}}
  }
  const setRecipe=(value:AudioRecipe,index:SoundSlot=selected)=>setRecipes(values=>replaceSlot(values,index,value));
- return {tracks,recipes,visualStart,selected,select:setSelected,setRecipe,pending,microphone,elapsed,busySlot,cancel,record,stop:()=>mic.current?.stop(),
+ return {tracks,recipes,visualStart,selected,select:setSelected,setRecipe,pending:pending||refreshing,refreshing,excerptsReady,microphone,elapsed,busySlot,cancel,record,stop:()=>mic.current?.stop(),
   sequence:()=>{const state=latest.current;setRecipes(sequenceAudioRecipes(state.tracks,state.recipes,state.visualStart,state.length));},
   // Aliases keep callers reading the active slot straightforward.
   track:tracks[selected],recipe:recipes[selected],hasOriginal:originalAvailable[selected],

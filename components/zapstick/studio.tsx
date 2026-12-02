@@ -26,7 +26,7 @@ import {SoundDownload} from './sound-download';
 import {WhatsAppTransfer} from './whatsapp-transfer';
 import {useSoundEditor} from './use-sound-editor';
 import {useSoundTransport} from './use-sound-transport';
-import {resolveAudioRecipes,planAudioWindow,type AudioLayer} from '@/lib/stickers/audio';
+import {resolveAudioRecipes,planTrackAudioWindow,audioSourceDuration,type AudioLayer} from '@/lib/stickers/audio';
 import type {EmojiOverlay,TextStyle,OverlaySelection} from '@/lib/stickers/overlays';
 import {useConfirmAction} from './confirm-action';
 import './studio-controls.css';
@@ -72,9 +72,9 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const sound=useSoundEditor(draft,active,()=>setPlaying(false),setError,soundStart,soundWindow);
     const soundRecipes=useMemo(()=>resolveAudioRecipes(sound.tracks,sound.recipes,soundStart,soundWindow),[sound.recipes,sound.tracks,soundStart,soundWindow]);
     const soundLayers=useMemo<AudioLayer[]>(()=>sound.tracks.flatMap((track,index)=>track?[{track,recipe:soundRecipes[index]}]:[]),[sound.tracks,soundRecipes]);
-    const outputDuration=!isStillSource?o.duration:soundLayers.length?Math.max(.1,...soundLayers.map(({track,recipe})=>{const window=planAudioWindow(track.buffer.length,track.buffer.sampleRate,recipe,6);return(window.targetStart+window.count)/track.buffer.sampleRate;})):o.duration;
+    const outputDuration=!isStillSource?o.duration:soundLayers.length?Math.max(.1,...soundLayers.map(({track,recipe})=>{const window=planTrackAudioWindow(track,recipe,6);return(window.targetStart+window.count)/track.buffer.sampleRate;})):o.duration;
     const isAnimated = o.animated, kind = isAnimated ? 'animated' : 'static';
-    const soundTransport=useSoundTransport({layers:isAnimated?soundLayers:EMPTY_SOUND_LAYERS,length:outputDuration,start:previewStart,playing:playing&&!result,active,seek:seekRequest,onError:setError});
+    const soundTransport=useSoundTransport({layers:isAnimated?soundLayers:EMPTY_SOUND_LAYERS,length:outputDuration,start:previewStart,playing:playing&&!result&&sound.excerptsReady,active,seek:seekRequest,onError:setError});
     const previousSoundTracks=useRef(sound.tracks),classifiedStillDraft=useRef<string|null>(null);
     useEffect(()=>{
         const previous=previousSoundTracks.current;previousSoundTracks.current=sound.tracks;
@@ -250,7 +250,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     } }
     function pointerEnd(e: ReactPointerEvent<HTMLDivElement>) { pointers.current.delete(e.pointerId); }
     async function save() {
-        if (!draft?.blob || progress >= 0)
+        if (!draft?.blob || progress >= 0 || !sound.excerptsReady || sound.pending)
             return;
         setError('');
         setPlaying(false);soundTransport.stop();
@@ -268,7 +268,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
             if(converted.animated&&soundLayers.length){
                 const {createAnimationPreview}=await import('@/lib/stickers/animation-preview');
                 const preview=await createAnimationPreview(converted.blob,new AbortController().signal,{thumbnails:false});
-                try{const {renderAudio,renderAudioMix,encodeWav}=await import('@/lib/stickers/audio');const buffer=renderAudioMix(soundLayers,preview.duration);savedSound={blob:encodeWav(buffer),duration:buffer.duration,name:soundLayers.map(layer=>layer.track.name).join(' + ').slice(0,120)};savedLayers=soundLayers.map(layer=>{const start=Math.max(0,layer.recipe.start),length=Math.max(1/layer.track.buffer.sampleRate,Math.min(6,layer.recipe.duration??preview.duration,Math.max(0,layer.track.buffer.duration-start)));const audio=renderAudio(layer.track,{start,offset:0,volume:1,duration:length},length);return{blob:encodeWav(audio),duration:audio.duration,name:layer.track.name,volume:layer.recipe.volume,offset:Math.max(-6,Math.min(6,layer.recipe.offset))};});}finally{preview.dispose();}
+                try{const {renderAudio,renderAudioMix,encodeWav}=await import('@/lib/stickers/audio');const buffer=renderAudioMix(soundLayers,preview.duration);savedSound={blob:encodeWav(buffer),duration:buffer.duration,name:soundLayers.map(layer=>layer.track.name).join(' + ').slice(0,120)};savedLayers=soundLayers.map(layer=>{const start=Math.max(0,layer.recipe.start),length=Math.max(1/layer.track.buffer.sampleRate,Math.min(6,layer.recipe.duration??preview.duration,Math.max(0,audioSourceDuration(layer.track)-start)));const audio=renderAudio(layer.track,{start,offset:0,volume:1,duration:length},length);return{blob:encodeWav(audio),duration:audio.duration,name:layer.track.name,volume:layer.recipe.volume,offset:Math.max(-6,Math.min(6,layer.recipe.offset))};});}finally{preview.dispose();}
             }
             if(!alive.current)return;
             const sticker: Sticker = { id: crypto.randomUUID(), name: name.trim() || t("Mon sticker"), packId, kind: converted.animated ? 'animated' : 'static', mime: 'image/webp', blob: converted.blob, favorite: false, createdAt: Date.now(), isSticker: true, sourceUrl: draft.sourceUrl,...(savedSound?{sound:savedSound,soundLayers:savedLayers}:{}) };
@@ -361,7 +361,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
         } }}>{t("Garder seulement l’original")}</button></> : null}
    </div> : null}
    </div>
-   <div className="studio-save"><button className="button primary" disabled={disabled || !draft.blob} onClick={save}>{progress >= 0 ? <><LoaderCircle className="spin" size={18}/>{progress} %</> : <><Check size={19}/>{t("Créer mon sticker")}<ArrowRight size={19}/></>}</button><button className="organize-shortcut" onClick={() => {setTool('organize');setPreviewExpanded(false);inspector.current?.scrollTo({top:0});}} disabled={disabled}><FolderPlus size={14}/>{packId ? packs.find(p => p.id === packId)?.name : t("Nom et pack")}<span>·</span><span>{isAnimated ? t("Animé") : t("Fixe")}</span></button></div>
+   <div className="studio-save"><button className="button primary" disabled={disabled || !draft.blob || !sound.excerptsReady} onClick={save}>{progress >= 0 ? <><LoaderCircle className="spin" size={18}/>{progress} %</> : <><Check size={19}/>{t("Créer mon sticker")}<ArrowRight size={19}/></>}</button><button className="organize-shortcut" onClick={() => {setTool('organize');setPreviewExpanded(false);inspector.current?.scrollTo({top:0});}} disabled={disabled}><FolderPlus size={14}/>{packId ? packs.find(p => p.id === packId)?.name : t("Nom et pack")}<span>·</span><span>{isAnimated ? t("Animé") : t("Fixe")}</span></button></div>
   </> : null}
  </section>;
 }

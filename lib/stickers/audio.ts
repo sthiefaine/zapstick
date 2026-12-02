@@ -1,4 +1,6 @@
-export type AudioTrack = { blob: Blob; buffer: AudioBuffer; name: string; source: 'original' | 'file' | 'microphone' | 'url' | 'library'; compositionBound?: boolean };
+export type AudioTrack = { blob: Blob; buffer: AudioBuffer; name: string; source: 'original' | 'file' | 'microphone' | 'url' | 'library'; compositionBound?: boolean; sourceDuration?: number; bufferStart?: number };
+/** Video sound keeps absolute source timing while only a nearby PCM window is decoded. */
+export const audioSourceDuration = (track: AudioTrack): number => track.sourceDuration ?? track.buffer.duration;
 export type AudioRecipe = { start: number; offset: number; volume: number; duration?: number; sourcePinned?: boolean; afterPrevious?: boolean };
 export type AudioLayer = { track: AudioTrack; recipe: AudioRecipe };
 export const defaultAudioRecipe: AudioRecipe = { start: 0, offset: 0, volume: 1 };
@@ -10,7 +12,7 @@ export function resolveAudioRecipe(track:AudioTrack|null,recipe:AudioRecipe,visu
 export function resolveAudioRecipes(tracks:readonly [AudioTrack|null,AudioTrack|null],recipes:readonly [AudioRecipe,AudioRecipe],visualStart:number,length:number):[AudioRecipe,AudioRecipe]{
  const resolved=recipes.map((recipe,index)=>resolveAudioRecipe(tracks[index],recipe,visualStart)) as [AudioRecipe,AudioRecipe];
  if(tracks[1]&&recipes[1].afterPrevious){
-  const first=resolved[0],available=tracks[0]?Math.max(0,tracks[0].buffer.duration-Math.max(0,first.start)):0;
+  const first=resolved[0],available=tracks[0]?Math.max(0,audioSourceDuration(tracks[0])-Math.max(0,first.start)):0;
   resolved[1]={...resolved[1],offset:tracks[0]?Math.max(0,first.offset+Math.min(first.duration??length,available)):0};
  }
  return resolved;
@@ -19,7 +21,7 @@ export function resolveAudioRecipes(tracks:readonly [AudioTrack|null,AudioTrack|
 export function sequenceAudioRecipes(tracks:readonly [AudioTrack|null,AudioTrack|null],recipes:readonly [AudioRecipe,AudioRecipe],visualStart:number,length:number):[AudioRecipe,AudioRecipe]{
  if(!tracks[0]||!tracks[1])return[recipes[0],{...recipes[1],afterPrevious:true}];
  const resolved=resolveAudioRecipes(tracks,recipes,visualStart,length);
- const ordered=arrangeAudioSequence(resolved[0],resolved[1],length,tracks[0].buffer.duration,tracks[1].buffer.duration);
+ const ordered=arrangeAudioSequence(resolved[0],resolved[1],length,audioSourceDuration(tracks[0]),audioSourceDuration(tracks[1]));
  return ordered.map((value,index)=>({...recipes[index],duration:value.duration,offset:value.offset+(tracks[index]?.compositionBound?visualStart:0),...(index===1?{afterPrevious:true}:{})})) as [AudioRecipe,AudioRecipe];
 }
 export const MAX_AUDIO_SOURCE_SECONDS = 30;
@@ -54,12 +56,13 @@ function createBuffer(channels: number, length: number, sampleRate: number): Aud
  if (typeof AudioBuffer === 'undefined') throw new Error(unsupported);
  return new AudioBuffer({ numberOfChannels: channels, length, sampleRate });
 }
-type DecodeOptions = { signal?: AbortSignal; name?: string; source?: AudioTrack['source'] };
+type DecodeOptions = { signal?: AbortSignal; name?: string; source?: AudioTrack['source']; start?: number };
 
 /** Read only a bounded audio track; video frames are never decoded here. */
 export async function decodeAudio(blob: Blob, options: DecodeOptions = {}): Promise<AudioTrack> {
  if (options.signal?.aborted) throw aborted(options.signal);
  const isVideo = blob.type.startsWith('video/') || options.source === 'original';
+ const originalVideo = blob.type.startsWith('video/') && options.source === 'original';
  if (blob.size > (isVideo ? 20 : 5) * 1024 * 1024) throw new Error(isVideo ? 'Choisis une vidéo de moins de 20 Mo.' : 'Choisis un fichier audio de moins de 5 Mo.');
  if (!blob.size) throw new Error(noAudio);
  const controller = new AbortController(), signal = controller.signal;
@@ -76,14 +79,17 @@ export async function decodeAudio(blob: Blob, options: DecodeOptions = {}): Prom
   const audio = await withAbort(input.getPrimaryAudioTrack(), signal);
   if (!audio) throw new Error(noAudio);
   const metadataDuration = await withAbort(audio.getDurationFromMetadata(), signal);
-  if (metadataDuration !== null && metadataDuration > MAX_AUDIO_SOURCE_SECONDS + .001) throw new Error(tooLong);
+  if (!originalVideo && metadataDuration !== null && metadataDuration > MAX_AUDIO_SOURCE_SECONDS + .001) throw new Error(tooLong);
   // Packet timestamps also work for MediaRecorder WebM files without Duration metadata.
   const end = await withAbort(audio.computeDuration(), signal);
   if (!Number.isFinite(end) || end <= 0) throw new Error(noAudio);
-  if (end > MAX_AUDIO_SOURCE_SECONDS + .001) throw new Error(tooLong);
+  if (!originalVideo && end > MAX_AUDIO_SOURCE_SECONDS + .001) throw new Error(tooLong);
+  const windowed = originalVideo && end > MAX_AUDIO_SOURCE_SECONDS;
+  const start = windowed ? Math.max(0, Math.min(end - MAX_AUDIO_SOURCE_SECONDS, Math.max(0, options.start ?? 0) - 8)) : 0;
+  const windowEnd = Math.min(end, start + MAX_AUDIO_SOURCE_SECONDS);
   let buffer: AudioBuffer;
   if (await withAbort(audio.canDecode(), signal)) {
-   const sink = new AudioBufferSink(audio), buffers = sink.buffers(0, MAX_AUDIO_SOURCE_SECONDS);
+   const sink = new AudioBufferSink(audio), buffers = sink.buffers(start, windowEnd);
    let target: AudioBuffer | undefined, copied = false, totalSamples = 0;
    try {
     for (;;) {
@@ -93,9 +99,9 @@ export async function decodeAudio(blob: Blob, options: DecodeOptions = {}): Prom
      if (!Number.isFinite(timestamp) || !Number.isFinite(part.sampleRate) || part.sampleRate < 8000 || part.sampleRate > 96000 || part.numberOfChannels < 1 || part.numberOfChannels > 2) throw new Error(unsupported);
      totalSamples += part.length;
      if (totalSamples > Math.ceil(MAX_AUDIO_SOURCE_SECONDS * part.sampleRate) + 4096) throw new Error(tooLong);
-     target ??= createBuffer(part.numberOfChannels, Math.max(1, Math.round(Math.min(end, MAX_AUDIO_SOURCE_SECONDS) * part.sampleRate)), part.sampleRate);
+     target ??= createBuffer(part.numberOfChannels, Math.max(1, Math.round((windowEnd - start) * part.sampleRate)), part.sampleRate);
      if (part.sampleRate !== target.sampleRate || part.numberOfChannels !== target.numberOfChannels) throw new Error(unsupported);
-     const at = Math.round(timestamp * target.sampleRate), skip = Math.max(0, -at), to = Math.max(0, at);
+     const at = Math.round((timestamp - start) * target.sampleRate), skip = Math.max(0, -at), to = Math.max(0, at);
      const count = Math.min(part.length - skip, target.length - to);
      if (count <= 0) continue;
      for (let channel = 0; channel < target.numberOfChannels; channel++) target.getChannelData(channel).set(part.getChannelData(channel).subarray(skip, skip + count), to);
@@ -107,17 +113,25 @@ export async function decodeAudio(blob: Blob, options: DecodeOptions = {}): Prom
   } else {
    // Older browsers may decode a container through Web Audio without AudioDecoder.
    if (typeof AudioContext === 'undefined') throw new Error(unsupported);
+   // Native decodeAudioData cannot seek. Keep its temporary allocation bounded
+   // on older browsers; current browsers decode only the requested window above.
+   if (windowed && end > 180) throw new Error(unsupported);
    context = new AudioContext({ sampleRate: 48000 });
    signal.addEventListener('abort', () => { void context?.close().catch(() => {}); }, { once: true });
    const bytes = await withAbort(blob.arrayBuffer(), signal);
    buffer = await withAbort(context.decodeAudioData(bytes), signal);
+   if (windowed) {
+    const full = buffer, at = Math.round(start * full.sampleRate);
+    buffer = createBuffer(full.numberOfChannels, Math.max(1, Math.min(full.length - at, Math.round((windowEnd - start) * full.sampleRate))), full.sampleRate);
+    for (let channel = 0; channel < full.numberOfChannels; channel++) buffer.getChannelData(channel).set(full.getChannelData(channel).subarray(at, at + buffer.length));
+   }
   }
   check(signal);
   if (!buffer.length || !Number.isFinite(buffer.duration)) throw new Error(noAudio);
   if (buffer.duration > MAX_AUDIO_SOURCE_SECONDS + .001) throw new Error(tooLong);
   if (buffer.numberOfChannels > 2 || buffer.sampleRate < 8000 || buffer.sampleRate > 96000) throw new Error(unsupported);
   const source = options.source ?? 'file';
-  return { blob, buffer, source, name: options.name?.trim().slice(0, 120) || (source === 'original' ? 'Son de la vidéo' : source === 'microphone' ? 'Mon enregistrement' : 'Mon son') };
+  return { blob, buffer, source, ...(windowed ? {sourceDuration: end, bufferStart: start} : {}), name: options.name?.trim().slice(0, 120) || (source === 'original' ? 'Son de la vidéo' : source === 'microphone' ? 'Mon enregistrement' : 'Mon son') };
  } catch (error) {
   check(signal);
   if (error instanceof Error && [noAudio, tooLong, unsupported].includes(error.message)) throw error;
@@ -141,6 +155,20 @@ export function planAudioWindow(sourceLength: number, sampleRate: number, recipe
  const sourceStart = Math.min(sourceEnd, start + Math.max(0, -shift)), targetStart = Math.min(length, Math.max(0, shift));
  const count = Math.max(0, Math.min(sourceEnd - sourceStart, length - targetStart));
  return { length, sourceStart, targetStart, count, volume: Math.max(0, Math.min(2, finite(recipe.volume, 1))), fadeSamples: Math.min(Math.round(.003 * sampleRate), Math.floor(count / 2)) };
+}
+
+export function hasAudioExcerpt(track: AudioTrack, recipe: AudioRecipe, duration: number): boolean {
+ const rate = track.buffer.sampleRate, plan = planAudioWindow(Math.round(audioSourceDuration(track) * rate), rate, recipe, duration);
+ if (!plan.count) return true;
+ const start = Math.round((track.bufferStart ?? 0) * rate);
+ return plan.sourceStart + 1 >= start && plan.sourceStart + plan.count <= start + track.buffer.length + 1;
+}
+/** Convert absolute source timing to the currently decoded buffer's sample grid. */
+export function planTrackAudioWindow(track: AudioTrack, recipe: AudioRecipe, duration: number): AudioWindow {
+ const rate = track.buffer.sampleRate, plan = planAudioWindow(Math.round(audioSourceDuration(track) * rate), rate, recipe, duration);
+ const start = Math.round((track.bufferStart ?? 0) * rate), from = Math.max(start, plan.sourceStart);
+ const count = Math.max(0, Math.min(start + track.buffer.length, plan.sourceStart + plan.count) - from);
+ return {...plan, sourceStart: Math.max(0, from - start), targetStart: plan.targetStart + Math.max(0, from - plan.sourceStart), count};
 }
 
 /** Place the second excerpt immediately after the first. The availability
@@ -167,7 +195,8 @@ export function arrangeAudioSequence(first: AudioRecipe, second: AudioRecipe, le
  ];
 }
 export function renderAudio(track: AudioTrack, recipe: AudioRecipe, duration: number): AudioBuffer {
- const source = track.buffer, plan = planAudioWindow(source.length, source.sampleRate, recipe, duration);
+ if (!hasAudioExcerpt(track, recipe, duration)) throw new Error('Chargement du son…');
+ const source = track.buffer, plan = planTrackAudioWindow(track, recipe, duration);
  if (source.numberOfChannels < 1 || source.numberOfChannels > 2) throw new Error(unsupported);
  const result = createBuffer(source.numberOfChannels, plan.length, source.sampleRate);
  for (let channel = 0; channel < source.numberOfChannels; channel++) {
