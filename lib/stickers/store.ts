@@ -164,6 +164,24 @@ export function saveCollection(value: Collection): Promise<void> {
     });
   });
 }
+export type SyncRecordKey='sync-credentials'|'sync-journal'|'sync-pairing';
+export function readSyncRecord<T>(key:SyncRecordKey):Promise<T|undefined>{
+ return ordered(async()=>{const db=await database();return new Promise((resolve,reject)=>{const request=db.transaction('workspace').objectStore('workspace').get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(new Error('Impossible de lire la synchronisation.'));});});
+}
+export function writeSyncRecord(key:SyncRecordKey,value:unknown):Promise<void>{
+ const generation=writeGeneration;
+ return ordered(async()=>{if(generation!==writeGeneration)return;const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite');if(value===undefined)tx.objectStore('workspace').delete(key);else tx.objectStore('workspace').put(value,key);tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(new Error('Impossible d’enregistrer la synchronisation.'));});});
+}
+/** Apply the remote collection, sound library and merge baseline together.
+ * A crash cannot leave a new baseline paired with the old collection. */
+export function commitSynchronizedWorkspace(value:RestoredBackup,journal:unknown):Promise<void>{
+ const generation=writeGeneration;
+ return ordered(async()=>{
+  if(generation!==writeGeneration)throw new DOMException('Aborted','AbortError');
+  const db=await database();
+  return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite'),store=tx.objectStore('workspace');const {audioLibrary,...collection}=value;store.put(normalizeFolders(collection),KEY);store.put(audioLibrary??[],'audio-library');store.put(journal,'sync-journal');tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(new Error('Impossible d’enregistrer la collection synchronisée.'));});
+ });
+}
 /** Erase all local media records and Zapstick preferences, without deleting downloaded files. */
 export function clearLocalData(): Promise<void> {
   writeGeneration++;

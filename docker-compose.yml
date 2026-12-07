@@ -19,6 +19,10 @@ services:
       SITE_INDEXABLE: ${SITE_INDEXABLE:-false}
       HOSTNAME: 0.0.0.0
       PORT: 3000
+      ZAPSTICK_SYNC_ENABLED: "true"
+      ZAPSTICK_SYNC_DIR: /app/data/sync
+    volumes:
+      - zapstick-sync:/app/data/sync
     ports:
       - "127.0.0.1:${ZAPSTICK_PORT:-3000}:3000"
     expose:
@@ -37,3 +41,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  zapstick-sync:

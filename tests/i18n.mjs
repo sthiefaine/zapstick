@@ -59,7 +59,7 @@ test('locale normalization and links use canonical language codes',()=>{
  assert.equal(config.localizedPath('/legal','de'),'/de/legal');
 });
 test('every literal translation call in the app has a translation source',()=>{
- const files=['components/zapstick/whatsapp-transfer.tsx','components/zapstick/color-wheel.tsx','components/zapstick/zapstick-app.tsx','components/zapstick/collections-board.tsx','components/zapstick/share-zapstick.tsx','components/zapstick/animated-downloads.tsx','components/zapstick/background-removal-control.tsx','components/zapstick/home-memes.tsx','components/zapstick/media-import-card.tsx','components/language-switcher.tsx','components/zapstick/text-style-controls.tsx','components/zapstick/overlay-stage.tsx','components/zapstick/studio.tsx','components/zapstick/animation-timeline.tsx','components/zapstick/audio-excerpt-timeline.tsx','components/zapstick/privacy-settings.tsx','components/zapstick/privacy-document.tsx'];
+ const files=['components/zapstick/collection-sync.tsx','components/zapstick/whatsapp-transfer.tsx','components/zapstick/color-wheel.tsx','components/zapstick/zapstick-app.tsx','components/zapstick/collections-board.tsx','components/zapstick/share-zapstick.tsx','components/zapstick/animated-downloads.tsx','components/zapstick/background-removal-control.tsx','components/zapstick/home-memes.tsx','components/zapstick/media-import-card.tsx','components/language-switcher.tsx','components/zapstick/text-style-controls.tsx','components/zapstick/overlay-stage.tsx','components/zapstick/studio.tsx','components/zapstick/animation-timeline.tsx','components/zapstick/audio-excerpt-timeline.tsx','components/zapstick/privacy-settings.tsx','components/zapstick/privacy-document.tsx'];
  files.push(...['sound-controls.tsx','sound-download.tsx','sound-downloads.tsx'].map(file=>`components/zapstick/${file}`).filter(file=>fs.existsSync(path.join(root,file))));
  for(const file of files){const source=ts.createSourceFile(file,fs.readFileSync(path.join(root,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);function walk(node){if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='t'&&ts.isStringLiteral(node.arguments[0])){const key=node.arguments[0].text;assert.ok(Object.hasOwn(messages.UI_TRANSLATIONS.fr,key)||Object.hasOwn(privacyTranslations.en,key),`${file}: ${key}`);}ts.forEachChild(node,walk);}walk(source);}
 });
@@ -74,4 +74,9 @@ test('theme bootstrap respects the manual theme and updates all theme-color tags
   assert.equal(root.dataset.theme,expected);assert.equal(root.style.colorScheme,expected);assert.equal(root.dataset.reducedMotion,'true');
   for(const item of metas){assert.equal(item.media,false);assert.equal(item.content,expected==='light'?'#fafafa':'#121212');}
  }
+});
+
+const {syncSources,syncTranslations}=loadTS('lib/i18n/sync-translations.ts');
+test('pairing, sync, recovery, device controls and updated privacy cover all eight languages',()=>{
+ for(const locale of config.SUPPORTED_LOCALES)for(const source of syncSources){assert.ok(syncTranslations[locale][source]?.trim(),`${locale}: ${source}`);assert.equal(messages.translate(locale,source),syncTranslations[locale][source]);}
 });

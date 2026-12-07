@@ -59,6 +59,8 @@ services:
         max-file: "3"
 
 volumes:
+  # extends imports the service's mounts, not the top-level volume declarations.
+  zapstick-sync:
   whatsapp-auth:
   # Exclude this entire volume from backups and host snapshots. This comment
   # does not configure the backup tool: the operator must verify its exclusions.

@@ -39,7 +39,7 @@ const backgroundCoreURL=moduleURL(compile(await readFile(new URL('../lib/sticker
 const backgroundURL=moduleURL(compile(await readFile(new URL('../lib/stickers/background-removal.ts',import.meta.url),'utf8')).replaceAll("'./background-removal-core'",`'${backgroundCoreURL}'`));
 const storeSource = compile(await readFile(new URL('../lib/stickers/store.ts', import.meta.url), 'utf8'))
   .replace("from './types'", `from '${typesURL}'`).replace("from './folders'", `from '${foldersURL}'`).replace("import('./background-removal')",`import('${backgroundURL}')`);
-const {saveCollection, loadCollection, clearLocalData} = await import(moduleURL(storeSource));
+const {saveCollection, loadCollection, clearLocalData,readSyncRecord,writeSyncRecord,commitSynchronizedWorkspace} = await import(moduleURL(storeSource));
 
 function collection(id = 'private-upload') {
   return {
@@ -149,4 +149,11 @@ test('fresh data can be saved after a reset without reviving the previous collec
   assert.equal(await restored.stickers[0].blob.text(), 'private-image-bytes');
   assert.equal(restored.stickers[0].favorite, true);
   assert.equal(await workspaceRecordCount(), 1);
+});
+
+test('sync commits collection and merge baseline together, and erasure removes all sync secrets',async()=>{
+ await saveCollection(collection('old'));await writeSyncRecord('sync-credentials',{token:'private-token',key:'private-key'});await writeSyncRecord('sync-pairing',{key:'private-pair-key'});
+ const journal={revision:3,baseline:{},pending:{version:1,clock:0,entries:{}}};await commitSynchronizedWorkspace({...collection('new'),audioLibrary:[]},journal);
+ assert.equal((await loadCollection()).stickers[0].id,'new');assert.deepEqual(await readSyncRecord('sync-journal'),journal);
+ await clearLocalData();for(const key of ['sync-credentials','sync-journal','sync-pairing'])assert.equal(await readSyncRecord(key),undefined);assert.equal(await workspaceRecordCount(),0);
 });

@@ -17,7 +17,7 @@ export const privacySections = [
   },
   {
     title: 'Tes fichiers restent sur ton appareil',
-    body: 'Les images, vidéos, stickers, noms, favoris et packs sont conservés dans IndexedDB, dans ton navigateur. La collection n’est pas envoyée automatiquement au serveur Zapstick. Tu peux la modifier, l’exporter ou la supprimer dans l’app. La réception sur WhatsApp, si tu la demandes, transfère uniquement le sticker choisi et son mix sonore éventuel.',
+    body: "Par défaut, tes fichiers, stickers, sons, noms, favoris et packs restent dans IndexedDB, dans ton navigateur. La synchronisation est facultative : après activation ou confirmation d’une association, une copie chiffrée est envoyée au serveur Zapstick. Le montage reste local. La réception sur WhatsApp transfère uniquement le sticker choisi et son mix sonore éventuel.",
   },
   {
     title: 'Pourquoi ces données sont utilisées',
@@ -37,7 +37,7 @@ export const privacySections = [
   },
   {
     title: 'Durée de conservation',
-    body: 'La collection et les préférences restent dans le navigateur jusqu’à leur suppression, la réinitialisation du site ou l’effacement par le navigateur. Une sauvegarde téléchargée reste sur ton appareil jusqu’à ce que tu la supprimes. Les données locales ne sont pas synchronisées entre appareils.',
+    body: "Les données locales restent dans le navigateur jusqu’à leur effacement. Les fichiers téléchargés restent sur ton appareil jusqu’à leur suppression. Si tu actives la synchronisation, la copie chiffrée et les noms des appareils restent sur le serveur jusqu’à la suppression de la copie synchronisée depuis les réglages. Effacer un appareil ne supprime pas cette copie.",
   },
   {
     title: 'Tes droits et tes choix',
@@ -48,6 +48,7 @@ export const privacySections = [
     body: 'Quand cette fonction est activée et que tu appuies sur « Recevoir sur WhatsApp », seul le WebP final et son mix sonore éventuel sont transférés temporairement au serveur Zapstick. Le bot utilise ton message et ton identifiant WhatsApp pour répondre dans cette conversation. Le code expire après dix minutes ; les copies temporaires sont supprimées après traitement ou expiration. Des états techniques et empreintes de déduplication, sans média ni numéro en clair, peuvent rester jusqu’à vingt-quatre heures après la fin du transfert. L’effacement local tente d’annuler les transferts connus ; hors connexion, leur expiration reste applicable. Les copies déjà remises à WhatsApp ne sont pas supprimées par cet effacement et suivent le fonctionnement de WhatsApp.',
   },
   {title:"Quand tu envoies un sticker au bot",body:"Quand tu envoies un sticker au bot pour le modifier, Zapstick récupère ce sticker et son son éventuel auprès de WhatsApp. Une copie temporaire est conservée sur le serveur pendant dix minutes au maximum, puis effacée automatiquement. Cinq liens actifs sont autorisés par compte ; une empreinte de l’identifiant WhatsApp permet de faire respecter cette limite. Le lien reste privé : toute personne qui le possède peut ouvrir le média avant son expiration. Une fois le sticker ouvert, les modifications se font dans ton navigateur. Effacer les données du navigateur ne révoque pas ce lien temporaire ; son expiration reste applicable."},
+  {title:"Synchronisation facultative",body:"Après ton accord, la collection et la bibliothèque de sons sont chiffrées dans le navigateur avant leur envoi. Le serveur conserve la copie chiffrée, les noms et dates d’association des appareils et des empreintes de leurs accès ; il ne reçoit pas la clé de déchiffrement. Le QR expire après cinq minutes et ne peut être approuvé qu’une fois. Le code de récupération permet de retrouver la collection : garde-le privé. Déconnecter un appareil bloque ses prochains accès mais ne retire pas les copies déjà reçues. Tu peux supprimer la copie synchronisée depuis les réglages."},
 ] as const;
 
 export const backgroundPrivacySection = {
@@ -62,7 +63,7 @@ export const legalSections = [
   },
   {
     title: 'Tes contenus',
-    body: 'Importe uniquement des contenus que tu es autorisé à utiliser. Tu restes responsable des médias importés et de leur partage. Zapstick ne publie pas ta collection et ne la synchronise pas avec un serveur.',
+    body: "Importe uniquement des contenus que tu es autorisé à utiliser. Tu restes responsable des médias importés et de leur partage. Zapstick ne publie pas ta collection. La synchronisation facultative conserve une copie chiffrée sur le serveur, accessible à tes appareils associés.",
   },
   {
     title: 'Conservation et disponibilité',

@@ -12,4 +12,4 @@ export function proxy(request:NextRequest){
  if(!isSiteIndexable())response.headers.set('X-Robots-Tag','noindex, nofollow');
  return response;
 }
-export const config={matcher:['/((?!_next/static|_next/image|assets/|favicon\\.svg|social-card\\.png|apple-touch-icon\\.png|manifest\\.webmanifest|api/health|robots\\.txt|sitemap\\.xml).*)']};
+export const config={matcher:['/((?!_next/static|_next/image|assets/|favicon\\.svg|social-card\\.png|apple-touch-icon\\.png|manifest\\.webmanifest|api/health|api/sync/|robots\\.txt|sitemap\\.xml).*)']};

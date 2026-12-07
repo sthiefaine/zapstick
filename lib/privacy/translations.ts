@@ -1,3 +1,4 @@
+import {syncTranslations} from '../i18n/sync-translations';
 import type {Locale} from '@/lib/i18n/config';
 import {privacySections,legalSections} from './content';
 
@@ -185,12 +186,13 @@ const documents:Record<Exclude<Locale,'fr'>,TranslatedDocument>={
  },
 };
 
-function translatedDocument(value:TranslatedDocument):Record<string,string>{
- if(value.privacy.length!==privacySections.length||value.legal.length!==legalSections.length||value.ui.length!==privacyUiSources.length)throw new Error('Incomplete privacy translations');
- const dictionary:Record<string,string>={};
- privacySections.forEach((source,i)=>{dictionary[source.title]=value.privacy[i][0];dictionary[source.body]=value.privacy[i][1];});
- legalSections.forEach((source,i)=>{dictionary[source.title]=value.legal[i][0];dictionary[source.body]=value.legal[i][1];});
+function translatedDocument(value:TranslatedDocument,locale:Locale):Record<string,string>{
+ const originalSections=privacySections.filter(section=>section.title!=='Synchronisation facultative');
+ if(value.privacy.length!==originalSections.length||value.legal.length!==legalSections.length||value.ui.length!==privacyUiSources.length)throw new Error('Incomplete privacy translations');
+ const dictionary:Record<string,string>={...syncTranslations[locale]};
+ originalSections.forEach((source,i)=>{dictionary[source.title]??=value.privacy[i][0];dictionary[source.body]??=value.privacy[i][1];});
+ legalSections.forEach((source,i)=>{dictionary[source.title]??=value.legal[i][0];dictionary[source.body]??=value.legal[i][1];});
  privacyUiSources.forEach((source,i)=>{dictionary[source]=value.ui[i];});
  return dictionary;
 }
-export const privacyTranslations:Record<Locale,Record<string,string>>={fr:{},en:translatedDocument(documents.en),'pt-BR':translatedDocument(documents['pt-BR']),es:translatedDocument(documents.es),de:translatedDocument(documents.de),'zh-CN':translatedDocument(documents['zh-CN']),ja:translatedDocument(documents.ja),ru:translatedDocument(documents.ru)};
+export const privacyTranslations:Record<Locale,Record<string,string>>={fr:{},en:translatedDocument(documents.en,'en'),'pt-BR':translatedDocument(documents['pt-BR'],'pt-BR'),es:translatedDocument(documents.es,'es'),de:translatedDocument(documents.de,'de'),'zh-CN':translatedDocument(documents['zh-CN'],'zh-CN'),ja:translatedDocument(documents.ja,'ja'),ru:translatedDocument(documents.ru,'ru')};

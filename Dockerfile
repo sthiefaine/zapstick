@@ -45,6 +45,7 @@ RUN apt-get update \
     && /opt/zapstick-instagram/bin/pip install --no-cache-dir --only-binary=:all: 'yt-dlp[default,curl-cffi]==2026.11.23' 'curl-cffi==0.17.0' \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 1001 zapstick && useradd --system --uid 1001 --gid zapstick --home-dir /app zapstick
+RUN mkdir -p /app/data/sync && chown -R zapstick:zapstick /app/data && chmod 700 /app/data/sync
 COPY --from=builder --chown=zapstick:zapstick /app/.next-coolify/standalone ./
 USER zapstick
 EXPOSE 3000

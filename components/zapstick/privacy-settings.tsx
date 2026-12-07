@@ -21,6 +21,7 @@ export function PrivacySettings({onClearData,privacyHref,legalHref}:{onClearData
     {confirming?<div id="clear-local-confirm" className="restore-confirm privacy-clear-confirm">
       <h3>{t('Effacer la collection et les préférences ?')}</h3>
       <p>{t('Cette action supprime les médias, packs, favoris et préférences enregistrés par Zapstick dans ce navigateur. Les sauvegardes et fichiers déjà téléchargés ne sont pas supprimés. Cette action ne peut pas être annulée.')}</p>
+      <p>{t('Cet appareil sera déconnecté. La copie synchronisée et les autres appareils seront conservés.')}</p>
       <div className="two-actions"><button className="button secondary" type="button" disabled={working} onClick={()=>setConfirming(false)}><X size={16} aria-hidden="true"/>{t('Annuler')}</button><button className="button destructive" data-action="delete" type="button" disabled={working} onClick={clear}>{working?<LoaderCircle className="spin" size={17} aria-hidden="true"/>:<Trash2 size={17} aria-hidden="true"/>}{working?t('Effacement…'):t('Tout effacer')}</button></div>
     </div>:null}
     {error?<p className="inline-error" role="alert">{error}</p>:null}

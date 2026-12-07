@@ -53,3 +53,6 @@ yarn-error.log*
 
 # Copied from the locked ONNX Runtime package before dev/build
 /public/vendor/onnx/
+
+# Private collection sync ciphertext and hashed device credentials
+/data/

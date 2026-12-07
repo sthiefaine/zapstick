@@ -42,7 +42,7 @@ test('the film loads no MP4 or captions before a click and uses the matching loc
   assert.ok(html.includes(`/videos/zapstick-intro-${film}.jpg`));
   assert.ok(html.includes('Lire le film de présentation de Zapstick'));
   assert.ok(html.includes('35 s'));assert.equal(html.includes('2 min'),false);
-  assert.ok(html.includes('.jpg?v=4'));
+  assert.match(video,/poster="[^"\s]+\.jpg\?v=\d+"/);
   assert.equal((html.match(/Découvrir Zapstick/g)??[]).length,1);
  }
 });

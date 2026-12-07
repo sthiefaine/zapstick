@@ -13,7 +13,7 @@ La passerelle WhatsApp est **optionnelle et désactivée par défaut**. Elle ajo
 5. Associer le domaine HTTPS public souhaité. Le proxy Coolify doit terminer TLS.
 6. Ajouter les variables ci-dessous puis déployer.
 
-L’image exécute le serveur en utilisateur non privilégié. Son contrôle de santé appelle `/api/health` avec Node.js ; aucun paquet curl supplémentaire n’est nécessaire. Aucun volume n’est requis pour la collection. Ne pas utiliser un volume partagé comme mécanisme de synchronisation des données du navigateur.
+L’image exécute le serveur en utilisateur non privilégié. Son contrôle de santé appelle `/api/health` avec Node.js ; aucun paquet curl supplémentaire n’est nécessaire. Sans synchronisation, aucun volume n’est requis. La synchronisation facultative utilise un volume privé persistant pour les copies chiffrées ; le navigateur conserve sa propre copie hors ligne. Avec le build pack Dockerfile, ajouter un stockage persistant `/app/data/sync`, `ZAPSTICK_SYNC_ENABLED=true` et `ZAPSTICK_SYNC_DIR=/app/data/sync`. Le Compose fourni configure déjà ce volume. Voir [COLLECTION_SYNC.md](COLLECTION_SYNC.md).
 
 ## Variables
 
@@ -75,7 +75,7 @@ Le garde fonctionne par défaut avec Docker et `npm start`, sans clé ni service
 - Budget global : 80 requêtes/s, rafale de 160. Budget par adresse du pair TCP : 20/s, rafale de 80. Une première page et environ 40 fichiers peuvent se charger normalement.
 - Pages et chemins non reconnus comme fichiers publics existants : 10/s, rafale de 30, au maximum 12 réponses SSR simultanées. Un faux chemin `/_next/static/...` n’échappe pas à ce budget.
 - Au maximum 64 transferts vers Next, sans file d’attente. Le dépassement répond `429` avec `Retry-After: 1`.
-- GET, HEAD et OPTIONS pour les pages et fichiers ; les corps restent refusés hors des routes explicites de transfert WhatsApp. Cette exception bornée accepte POST pour préparer un transfert, GET pour son état et DELETE pour l'annuler. Elle ne crée aucun proxy d'import général : les images, GIF et sauvegardes ordinaires restent traités côté navigateur. La passerelle demeure désactivée sans configuration d'exécution.
+- GET, HEAD et OPTIONS pour les pages et fichiers ; les corps restent refusés hors des routes explicites de transfert WhatsApp, d’import social et de synchronisation. Cette exception bornée accepte POST pour préparer un transfert, GET pour son état et DELETE pour l'annuler. Elle ne crée aucun proxy d'import général : les images, GIF et sauvegardes ordinaires restent traités côté navigateur. La passerelle demeure désactivée sans configuration d'exécution.
 - URL limitée à 2048 octets, en-têtes à 8192 octets et 48 champs ; délais de lecture et connexions persistantes bornés. Au maximum 256 connexions, dont 8 places réservées aux connexions de contrôle locales lorsque les clients externes occupent les autres places.
 - Délai total SSR de 15 secondes ; fichiers de 120 secondes pour permettre le téléchargement du moteur WASM sur mobile. Les réponses sont transmises en flux avec contrôle de débit mémoire ; les en-têtes de cache des fichiers sont conservés.
 - `/api/health` répond depuis l’état de supervision, avec un contrôle périodique du Next privé. Il ne consomme pas de rendu SSR et reste accessible au contrôle local lorsque les budgets publics sont épuisés. Ce mécanisme ne garantit pas la disponibilité si le système ou le réseau est saturé.
