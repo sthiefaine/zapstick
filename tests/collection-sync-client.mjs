@@ -20,15 +20,15 @@ async function setup(t){
  const env={SITE_URL:'https://zapstick.test',ZAPSTICK_SYNC_ENABLED:'true',ZAPSTICK_SYNC_DIR:root},server=createCollectionSyncHandler({env:()=>env});
  const requests=[];let beforePut,afterWrite,networkError,statusResponse;
  const transport=async(path,options)=>{requests.push({path,options});if(networkError)throw networkError;if(path==='/api/sync/status'&&statusResponse)return statusResponse();if(options.method==='PUT'&&beforePut){const fn=beforePut;beforePut=undefined;await fn();}return server(new Request('https://zapstick.test'+path,{...options,headers:{...options.headers,Origin:env.SITE_URL}}));};
- const device=(initial,sharedRecords,browserGlobals={})=>{
+ const device=(initial,sharedRecords,browserGlobals={},useDefaultFetch=false)=>{
   let local=structuredClone(initial),commits=0,disabled=false;const records=sharedRecords??new Map();
   const store={readSyncRecord:async key=>structuredClone(records.get(key)),writeSyncRecord:async(key,value)=>{if(value===undefined)records.delete(key);else records.set(key,structuredClone(value));if(afterWrite){const fn=afterWrite;afterWrite=undefined;await fn(key,value);}},createBackup:async value=>new Blob([JSON.stringify({...value,audioLibrary:[]})],{type:'application/json'}),restore:async file=>JSON.parse(await file.text()),commitSynchronizedWorkspace:async(value,journal)=>{commits++;records.set('disk',structuredClone(value));records.set('sync-journal',structuredClone(journal));}};
   const {CollectionSyncClient}=load(clientSource,{'./store':store,'./audio-library':{loadAudioLibrary:async()=>[],AUDIO_LIBRARY_CHANGED:'audio-changed'},'./sync-protocol':protocol},browserGlobals);
-  const client=new CollectionSyncClient({getCollection:()=>local,beforeRead:async()=>{},apply:value=>{local=value;},disabled:()=>disabled},transport);clients.push(client);
+  const client=new CollectionSyncClient({getCollection:()=>local,beforeRead:async()=>{},apply:value=>{local=value;},disabled:()=>disabled},useDefaultFetch?undefined:transport);clients.push(client);
   return {client,records,get:()=>local,set:value=>{local=value;},commits:()=>commits,disable:value=>{disabled=value;}};
  };
  t.after(async()=>{for(const c of clients)c.stop();for(const [key,value] of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}await rm(root,{recursive:true,force:true});});
- return {device,requests,document,beforePut:fn=>{beforePut=fn;},afterWrite:fn=>{afterWrite=fn;},networkError:value=>{networkError=value;},statusResponse:value=>{statusResponse=value;}};
+ return {device,requests,document,transport,beforePut:fn=>{beforePut=fn;},afterWrite:fn=>{afterWrite=fn;},networkError:value=>{networkError=value;},statusResponse:value=>{statusResponse=value;}};
 }
 test('real pairing, client-side encryption, two-way merge, offline edit, recovery and revoke',async t=>{
  const f=await setup(t),phone=f.device(collection([media('phone')])),pc=f.device(collection([media('pc')]));
@@ -84,6 +84,13 @@ test('a failed server connection while online is not reported as offline and ret
  const f=await setup(t),phone=f.device(collection([media('one')]));f.networkError(new TypeError('Failed to fetch'));
  await phone.client.start();assert.equal(phone.client.getSnapshot().phase,'error');assert.match(phone.client.getSnapshot().error,/joindre le serveur/);assert.doesNotMatch(phone.client.getSnapshot().error,/Hors connexion/);
  f.networkError(undefined);await phone.client.retry();assert.equal(phone.client.getSnapshot().available,true);assert.equal(phone.client.getSnapshot().phase,'local');assert.equal(phone.client.getSnapshot().error,'');
+});
+test('default browser fetch keeps its Window receiver when checking status and creating a QR',async t=>{
+ const f=await setup(t);let invalidReceiver=0;
+ function browserFetch(path,options){if(this!==globalThis){invalidReceiver++;throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");}return f.transport(path,options);}
+ const phone=f.device(collection([media('one')]),undefined,{fetch:browserFetch},true);
+ await phone.client.start();assert.equal(phone.client.getSnapshot().available,true,'a browser fetch must reach the status endpoint');assert.equal(phone.client.getSnapshot().error,'');
+ await phone.client.createPair();assert.ok(phone.client.getSnapshot().pair);assert.equal(invalidReceiver,0);await phone.client.cancelPair();assert.equal(phone.get().stickers.length,1);
 });
 test('offline events show the network state and reconnect retries immediately without erasing local media',async t=>{
  const f=await setup(t),phone=f.device(collection([media('one')]));await phone.client.start();await phone.client.activate();

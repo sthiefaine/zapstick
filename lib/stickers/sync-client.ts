@@ -52,7 +52,8 @@ export class CollectionSyncClient{
   if(globalThis.isSecureContext===false||!globalThis.crypto?.subtle)throw new SyncRequestError('unsupported',0);
   const timeout=syncTimeout(65000);
   let response:Response;
-  try{response=await this.fetchImpl(`/api/sync/${path}`,{method,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:combineSyncSignals([signal,timeout]),headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(json!==undefined?{'Content-Type':'application/json'}:{}),...(bytes?{'Content-Type':'application/octet-stream'}:{}),...headers},body:json!==undefined?JSON.stringify(json):bytes as BodyInit|undefined});}
+  // Browser fetch requires Window as its receiver, never the sync client.
+  try{response=await this.fetchImpl.call(globalThis,`/api/sync/${path}`,{method,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:combineSyncSignals([signal,timeout]),headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(json!==undefined?{'Content-Type':'application/json'}:{}),...(bytes?{'Content-Type':'application/octet-stream'}:{}),...headers},body:json!==undefined?JSON.stringify(json):bytes as BodyInit|undefined});}
   catch(error){this.check(signal);if(timeout.aborted)throw new SyncRequestError('timeout',408);if(error instanceof TypeError)throw new SyncRequestError('network',0);throw error;}
   this.check(signal);
   if(!response.ok&&response.status!==304){const error=await responseJson<{error:string}>(response).catch(()=>({error:'unavailable'}));throw new SyncRequestError(error.error,response.status);}
