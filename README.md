@@ -39,6 +39,7 @@ La version de production se construit avec `npm run build`. `npm start` lance le
 - Barre de montage avec vignettes et poignées pour choisir l’extrait d’un GIF ou d’une vidéo ; sélection et aperçu au clavier également disponibles. Le mode fixe capture l’image choisie.
 - Détourage des images fixes avec U²-Net-P, calculé sur l’appareil : chargement au clic, progression, annulation et rétablissement du fond original. Premier usage : environ 19 Mo de moteur et modèle ; qualité variable selon l’image. Voir [les détails et licences](docs/BACKGROUND_REMOVAL.md).
 - WebP fixe en 512 × 512, 100 Ko maximum ; GIF/vidéo vers WebP animé, 500 Ko maximum, extrait de 6 secondes maximum. Compression adaptée au poids, sans marge transparente ajoutée par défaut.
+- Export dédié Slack : bouton Optimiser pour Slack, aperçu en 128 × 128, recadrage des marges transparentes, choix Remplir le carré ou Tout conserver. PNG fixe ou GIF animé de moins de 128 Ko et 50 images maximum. Voir [le fonctionnement](docs/SLACK_EXPORT.md).
 - Téléchargement galerie : WebP fixe ou vrai GIF animé ; WebP animé disponible en option. Export de sélection/pack en ZIP et sauvegarde/restauration de la collection en JSON.
 - Encodage GIF local dans un worker, avec progression et annulation ; compatible avec les WebP animés déjà présents dans la collection.
 - Galerie et packs vides au départ. Les exemples de la première version sont retirés automatiquement au chargement et à la restauration d’une sauvegarde, sans supprimer les médias importés.

@@ -23,6 +23,7 @@ import {IntroVideo} from './intro-video';
 import {AnimatedDownloads} from './animated-downloads';
 import {SoundControls} from './sound-controls';
 import {SoundDownload} from './sound-download';
+import {SlackDownload} from './slack-download';
 import {WhatsAppTransfer} from './whatsapp-transfer';
 import {useSoundEditor} from './use-sound-editor';
 import {useSoundTransport} from './use-sound-transport';
@@ -353,7 +354,8 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
   {!draft&&!result?<><a className="home-bot-link" href="https://wa.me/33743587600?text=Aide" target="_blank" rel="noopener noreferrer"><MessageCircle size={18} aria-hidden="true"/>{t('Ouvrir le bot WhatsApp')}</a><IntroVideo active={active&&!disabled}/></>:null}
   {result ? <div className="completed-actions">
    <WhatsAppTransfer sticker={result} active={active} disabled={gifBusy||soundExportBusy} beforePrepare={onEnsureSaved}/>
-   {result.sound ? <SoundDownload sticker={result} disabled={gifBusy||soundExportBusy} onBusy={soundWorking}/> : result.kind==='animated' ? <AnimatedDownloads disabled={soundExportBusy} blob={result.blob!} name={result.name} onBusyChange={gifWorking} onError={setError}/> : <button className="button secondary" onClick={() => download(result.blob!, `${result.name.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 70) || 'sticker'}.webp`)}><Download size={18}/>{t('Enregistrer')}</button>}
+   {result.sound ? <SoundDownload sticker={result} disabled={gifBusy||soundExportBusy} onBusy={soundWorking}/> : result.kind==='animated' ? <AnimatedDownloads disabled={gifBusy||soundExportBusy} blob={result.blob!} name={result.name} onBusyChange={gifWorking} onError={setError}/> : <button className="button secondary" disabled={gifBusy||soundExportBusy} onClick={() => download(result.blob!, `${result.name.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 70) || 'sticker'}.webp`)}><Download size={18}/>{t('Enregistrer')}</button>}
+   <SlackDownload key={result.id} sticker={result} disabled={gifBusy||soundExportBusy} onBusy={gifWorking}/>
    <button className="quiet-button result-another" disabled={gifBusy||soundExportBusy} onClick={reset}><Plus size={18}/>{t('Un autre')}</button>
   </div> : draft ? <>
    <span id="sticker-keyboard-help" className="sr-only">{t("Utilise les flèches pour déplacer le sticker ; + et − pour zoomer.")}</span><p className="gesture-hint sr-only"><Move size={12}/>{t("Déplace au doigt · pince pour zoomer")}</p>{draft.kind === 'animated' && !canAnimate ? <p className="subtle-note">{t("Cette variante sera fixe. Utilise le GIF ou la vidéo d’origine pour garder l’animation.")}</p> : null}
