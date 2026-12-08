@@ -1,7 +1,7 @@
 import type {Collection} from './types';
 import {createBackup,restore,readSyncRecord,writeSyncRecord,commitSynchronizedWorkspace} from './store';
 import {loadAudioLibrary,AUDIO_LIBRARY_CHANGED} from './audio-library';
-import {captureChanges,collectionFingerprints,decode64,decryptSync,emptyDocument,emptyJournal,encode64,encryptSync,materializeCollection,mergeDocuments,parseRecoveryCode,randomSecret,validateDocument,type SyncCredentials,type SyncJournal,type SerializedCollection,MAX_SYNC_BYTES} from './sync-protocol';
+import {captureChanges,collectionFingerprints,decode64,decryptSync,emptyDocument,emptyJournal,encode64,encryptSync,materializeCollection,mergeDocuments,parsePairingLink,parseRecoveryCode,randomSecret,validateDocument,type SyncCredentials,type SyncJournal,type SerializedCollection,MAX_SYNC_BYTES} from './sync-protocol';
 
 export type PairedDevice={id:string;name:string;createdAt:number};
 type PendingPair={id:string;deviceId:string;token:string;key:string;expiresAt:number;url:string;expired?:boolean};
@@ -9,10 +9,24 @@ type IncomingPair={id:string;key:string;name?:string;expiresAt?:number};
 export type SyncStatus={available:boolean|null;credentials?:SyncCredentials;phase:'loading'|'local'|'syncing'|'synced'|'offline'|'error';error:string;devices:PairedDevice[];pair?:PendingPair;incoming?:IncomingPair;working:boolean;lastSynced?:number;notice?:string};
 type AuthGrant={vaultId:string;deviceId:string;token:string};
 type PairStatus={state:'pending'|'approved';envelope:string;vaultId:string};
-const responseJson=<T>(response:Response)=>response.json() as Promise<T>;
+const responseJson=async<T>(response:Response):Promise<T>=>{try{return await response.json() as T;}catch{throw new SyncRequestError('invalid_response',502);}};
 type Workspace={getCollection:()=>Collection;beforeRead:()=>Promise<unknown>;apply:(collection:Collection)=>void;disabled:()=>boolean};
 export class SyncRequestError extends Error{constructor(readonly code:string,readonly status:number){super(syncErrorMessage(code));}}
-export function syncErrorMessage(code:string){return ({not_found:'Cet appareil a été déconnecté ou le code est invalide.',expired:'Ce QR code a expiré. Affiche un nouveau code.',conflict:'La collection a changé. Réessaie dans un instant.',device_limit:'Dix appareils sont déjà associés. Déconnecte un ancien appareil.',too_large:'La collection synchronisée dépasse 100 Mo.',full:'La synchronisation est temporairement complète.',busy:'La synchronisation est occupée. Réessaie dans un instant.',forbidden:'Ouvre Zapstick directement pour relier tes appareils.',unavailable:'La synchronisation est indisponible pour le moment.'} as Record<string,string>)[code]??'La synchronisation a échoué. Tes éléments restent sur cet appareil.';}
+export function syncErrorMessage(code:string){return ({not_found:'Cet appareil a été déconnecté ou le code est invalide.',expired:'Ce QR code a expiré. Affiche un nouveau code.',conflict:'La collection a changé. Réessaie dans un instant.',device_limit:'Dix appareils sont déjà associés. Déconnecte un ancien appareil.',too_large:'La collection synchronisée dépasse 100 Mo.',full:'La synchronisation est temporairement complète.',busy:'La synchronisation est occupée. Réessaie dans un instant.',forbidden:'Ouvre Zapstick directement pour relier tes appareils.',unavailable:'La synchronisation est indisponible pour le moment.',network:'Impossible de joindre le serveur de synchronisation. Réessaie dans un instant.',timeout:'Le serveur de synchronisation met trop de temps à répondre. Réessaie.',invalid_response:'Le serveur de synchronisation a renvoyé une réponse invalide. Réessaie.',unsupported:'La synchronisation nécessite une adresse HTTPS et un navigateur à jour.'} as Record<string,string>)[code]??'La synchronisation a échoué. Tes éléments restent sur cet appareil.';}
+/** Older mobile browsers lack AbortSignal.any. Listeners expire with the timeout. */
+export function combineSyncSignals(signals:AbortSignal[]):AbortSignal{
+ if(typeof AbortSignal.any==='function')return AbortSignal.any(signals);
+ const controller=new AbortController();
+ const abort=()=>{const source=signals.find(signal=>signal.aborted);controller.abort(source?.reason);for(const signal of signals)signal.removeEventListener('abort',abort);};
+ if(signals.some(signal=>signal.aborted))abort();else for(const signal of signals)signal.addEventListener('abort',abort,{once:true});
+ return controller.signal;
+}
+function syncTimeout(milliseconds:number):AbortSignal{
+ if(typeof AbortSignal.timeout==='function')return AbortSignal.timeout(milliseconds);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(new DOMException('Timed out','TimeoutError')),milliseconds);
+ if(typeof timer==='object')timer.unref?.();
+ return controller.signal;
+}
 function deviceName(){const ua=navigator.userAgent;return /Android/i.test(ua)?'Android':/iPhone|iPad/i.test(ua)?'iPhone / iPad':/Windows/i.test(ua)?'PC Windows':/Mac/i.test(ua)?'Mac':'Mon appareil';}
 const stopped=()=>new DOMException('Aborted','AbortError');
 /** The collection is kept offline. Only explicit activation/approval uploads it. */
@@ -35,37 +49,57 @@ export class CollectionSyncClient{
  private check(signal=this.actionSignal??this.controller.signal){if(signal.aborted)throw stopped();}
  private async request(path:string,{method='GET',token,json,bytes,headers,signal=this.actionSignal??this.controller.signal}:{method?:string;token?:string;json?:unknown;bytes?:Uint8Array<ArrayBuffer>;headers?:Record<string,string>;signal?:AbortSignal}={}){
   this.check(signal);
-  const response=await this.fetchImpl(`/api/sync/${path}`,{method,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.any([signal,AbortSignal.timeout(65000)]),headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(json!==undefined?{'Content-Type':'application/json'}:{}),...(bytes?{'Content-Type':'application/octet-stream'}:{}),...headers},body:json!==undefined?JSON.stringify(json):bytes as BodyInit|undefined});
+  if(globalThis.isSecureContext===false||!globalThis.crypto?.subtle)throw new SyncRequestError('unsupported',0);
+  const timeout=syncTimeout(65000);
+  let response:Response;
+  try{response=await this.fetchImpl(`/api/sync/${path}`,{method,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:combineSyncSignals([signal,timeout]),headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(json!==undefined?{'Content-Type':'application/json'}:{}),...(bytes?{'Content-Type':'application/octet-stream'}:{}),...headers},body:json!==undefined?JSON.stringify(json):bytes as BodyInit|undefined});}
+  catch(error){this.check(signal);if(timeout.aborted)throw new SyncRequestError('timeout',408);if(error instanceof TypeError)throw new SyncRequestError('network',0);throw error;}
   this.check(signal);
   if(!response.ok&&response.status!==304){const error=await responseJson<{error:string}>(response).catch(()=>({error:'unavailable'}));throw new SyncRequestError(error.error,response.status);}
   return response;
  }
  private audioChanged=()=>{this.audioVersion++;this.changed();};
- private wake=()=>{if(document.visibilityState==='visible')void this.tick();};
+ private wake=()=>{if(document.visibilityState==='visible'){this.lastTick=0;void this.tick();}};
+ private offline=()=>{this.update({phase:'offline',error:'Hors connexion. Tes changements seront synchronisés au retour du réseau.'});};
  async start(){
   this.controller=new AbortController();const signal=this.controller.signal;
-  window.addEventListener('online',this.wake);document.addEventListener('visibilitychange',this.wake);window.addEventListener(AUDIO_LIBRARY_CHANGED,this.audioChanged);
+  window.addEventListener('online',this.wake);window.addEventListener('offline',this.offline);document.addEventListener('visibilitychange',this.wake);window.addEventListener(AUDIO_LIBRARY_CHANGED,this.audioChanged);
   this.timer=setInterval(()=>void this.tick(),2000);
   try{
    const credentials=await readSyncRecord<SyncCredentials>('sync-credentials'),pair=await readSyncRecord<PendingPair>('sync-pairing');this.check(signal);
    const address=new URL(location.href),fragment=new URLSearchParams(address.hash.slice(1)),link=fragment.get('link');
    let incoming:IncomingPair|undefined;
-   if(link){fragment.delete('link');address.hash=fragment.toString();history.replaceState(history.state,'',address.pathname+address.search+address.hash);const match=/^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(link);if(match)incoming={id:match[1],key:match[2]};else this.update({error:'Ce QR code est invalide.'});}
-   this.update({credentials,pair:pair?{...pair,expired:pair.expiresAt<=Date.now()}:undefined,incoming,phase:credentials?'offline':'local'});
+   if(link){try{incoming=parsePairingLink(address.href,address.origin);}catch{this.update({error:'Ce QR code est invalide.'});}fragment.delete('link');address.hash=fragment.toString();history.replaceState(history.state,'',address.pathname+address.search+address.hash);}
+   this.update({credentials,pair:pair?{...pair,expired:pair.expiresAt<=Date.now()}:undefined,incoming,phase:'local'});
    await this.checkAvailability();this.check(signal);
+   if(!this.state.available)return;
    if(incoming){const details=await responseJson<{name:string;expiresAt:number}>(await this.request(`pairings/${incoming.id}`,{signal}));this.check(signal);this.update({incoming:{...incoming,...details}});}
    if(credentials){await this.refreshDevices();await this.sync();}
   }catch(error){if(!signal.aborted)this.report(error);}
  }
- stop(){this.controller.abort();clearInterval(this.timer);clearTimeout(this.changeTimer);window.removeEventListener('online',this.wake);document.removeEventListener('visibilitychange',this.wake);window.removeEventListener(AUDIO_LIBRARY_CHANGED,this.audioChanged);}
- private report(error:unknown){if(error instanceof DOMException&&error.name==='AbortError')return;this.update({phase:navigator.onLine?'error':'offline',error:error instanceof SyncRequestError?error.message:error instanceof TypeError?'Hors connexion. Tes changements seront synchronisés au retour du réseau.':error instanceof Error?error.message:'La synchronisation a échoué. Tes éléments restent sur cet appareil.'});}
- private async checkAvailability(){const value=await responseJson<{enabled:boolean}>(await this.request('status'));this.update({available:value.enabled});}
+ stop(){this.controller.abort();clearInterval(this.timer);clearTimeout(this.changeTimer);window.removeEventListener('online',this.wake);window.removeEventListener('offline',this.offline);document.removeEventListener('visibilitychange',this.wake);window.removeEventListener(AUDIO_LIBRARY_CHANGED,this.audioChanged);}
+ private report(error:unknown){if(error instanceof DOMException&&error.name==='AbortError')return;const offline=navigator.onLine===false;this.update({phase:offline?'offline':'error',error:offline?'Hors connexion. Tes changements seront synchronisés au retour du réseau.':error instanceof SyncRequestError?error.message:error instanceof TypeError?'La synchronisation a échoué. Tes éléments restent sur cet appareil.':error instanceof Error?error.message:'La synchronisation a échoué. Tes éléments restent sur cet appareil.'});}
+ private async checkAvailability(){const value=await responseJson<{enabled:boolean}>(await this.request('status'));this.check();if(typeof value?.enabled!=='boolean')throw new SyncRequestError('invalid_response',502);this.update({available:value.enabled,...(!this.state.credentials?{phase:'local' as const}:{}),error:''});}
+ async retry(){return this.action(async()=>{
+  await this.checkAvailability();if(!this.state.available)return;
+  if(this.state.incoming){const incoming=this.state.incoming,details=await responseJson<{name:string;expiresAt:number}>(await this.request(`pairings/${incoming.id}`));this.check();if(this.state.incoming===incoming)this.update({incoming:{...incoming,...details}});}
+  if(this.state.credentials){await this.refreshDevices();await this.sync();}
+  if(this.state.pair)await this.pollPair();
+ });}
+ async acceptPairLink(value:string){return this.action(async()=>{
+  const incoming=parsePairingLink(value,location.origin);
+  if(incoming.id===this.state.pair?.id)throw new Error('Scanne le QR code affiché sur l’autre appareil.');
+  await this.checkAvailability();if(!this.state.available)throw new SyncRequestError('unavailable',503);
+  const details=await responseJson<{name:string;expiresAt:number}>(await this.request(`pairings/${incoming.id}`));this.check();
+  if(this.state.pair)await this.cancelPair();
+  this.update({incoming:{...incoming,...details},error:''});
+ });}
  private lastTick=0;
  private async tick(){
   if(this.controller.signal.aborted||document.visibilityState!=='visible'||!navigator.onLine)return;
   if(this.state.pair&&!this.state.pair.expired)void this.pollPair();
   if(Date.now()-this.lastTick<20000)return;this.lastTick=Date.now();
-  try{if(!this.state.available)await this.checkAvailability();if(this.state.credentials&&!this.workspace.disabled())await this.sync();}catch(error){this.report(error);}
+  try{if(!this.state.available||this.state.phase==='error'||this.state.phase==='offline')await this.checkAvailability();if(this.state.credentials&&this.state.available&&!this.workspace.disabled())await this.sync();}catch(error){this.report(error);}
  }
  private changeTimer?:ReturnType<typeof setTimeout>;
  changed(){clearTimeout(this.changeTimer);if(!this.state.credentials)return;this.changeTimer=setTimeout(()=>{if(!this.workspace.disabled())void this.sync().catch(()=>{});},1200);}
@@ -176,7 +210,7 @@ export class CollectionSyncClient{
  });}
  async disconnect(deviceId=this.state.credentials?.deviceId){
   const c=this.state.credentials;
-  if(!c||!deviceId||deviceId===c.deviceId){const pair=this.state.pair;this.controller.abort();await this.syncing?.catch(()=>{});this.controller=new AbortController();this.journal=undefined;this.update({credentials:undefined,pair:undefined,incoming:undefined,devices:[],phase:'local',error:'',notice:undefined});await writeSyncRecord('sync-credentials',undefined);await writeSyncRecord('sync-journal',undefined);await writeSyncRecord('sync-pairing',undefined);const signal=AbortSignal.any([this.controller.signal,AbortSignal.timeout(3000)]);if(c&&navigator.onLine)await this.request(`vaults/${c.vaultId}/devices/${c.deviceId}`,{method:'DELETE',token:c.token,signal}).catch(()=>{});if(pair&&navigator.onLine)await this.request(`pairings/${pair.id}`,{method:'DELETE',token:pair.token,signal}).catch(()=>{});}
+  if(!c||!deviceId||deviceId===c.deviceId){const pair=this.state.pair;this.controller.abort();await this.syncing?.catch(()=>{});this.controller=new AbortController();this.journal=undefined;this.update({credentials:undefined,pair:undefined,incoming:undefined,devices:[],phase:'local',error:'',notice:undefined});await writeSyncRecord('sync-credentials',undefined);await writeSyncRecord('sync-journal',undefined);await writeSyncRecord('sync-pairing',undefined);const signal=combineSyncSignals([this.controller.signal,syncTimeout(3000)]);if(c&&navigator.onLine)await this.request(`vaults/${c.vaultId}/devices/${c.deviceId}`,{method:'DELETE',token:c.token,signal}).catch(()=>{});if(pair&&navigator.onLine)await this.request(`pairings/${pair.id}`,{method:'DELETE',token:pair.token,signal}).catch(()=>{});}
   else{await this.request(`vaults/${c.vaultId}/devices/${deviceId}`,{method:'DELETE',token:c.token});await this.refreshDevices();}
  }
  async deleteRemote(){const c=this.state.credentials;if(!c)return;await this.request(`vaults/${c.vaultId}`,{method:'DELETE',token:c.token});await this.disconnect();}

@@ -1,10 +1,11 @@
 'use client';
 
 import {useEffect,useId,useMemo,useState,useSyncExternalStore} from 'react';
-import {ArrowRight,Check,Copy,Link2,LoaderCircle,Monitor,QrCode,RefreshCw,ShieldCheck,Smartphone,Unplug,X} from 'lucide-react';
+import {ArrowRight,Camera,Check,Copy,Link2,LoaderCircle,Monitor,QrCode,RefreshCw,ShieldCheck,Smartphone,Unplug,X} from 'lucide-react';
 import QRCode from '@/vendor/qrcode';
 import {usePreferences} from '@/components/preferences-provider';
 import {useConfirmAction} from './confirm-action';
+import {PairingScanner} from './pairing-scanner';
 import {CollectionSyncClient,type SyncStatus} from '@/lib/stickers/sync-client';
 import {recoveryCode} from '@/lib/stickers/sync-protocol';
 import type {Collection} from '@/lib/stickers/types';
@@ -41,7 +42,9 @@ const phaseLabel:Record<SyncStatus['phase'],string>={loading:'Ouverture de la sy
 export function CollectionSyncSettings({sync,disabled=false}:{sync:Sync;disabled?:boolean}){
  const {t}=usePreferences(),confirm=useConfirmAction(),{client,state}=sync;
  const [recoveryOpen,setRecoveryOpen]=useState(false),[code,setCode]=useState(''),[copied,setCopied]=useState(false),[showSecret,setShowSecret]=useState(false),[help,setHelp]=useState(false),[localError,setLocalError]=useState('');
+ const [scanning,setScanning]=useState(false),[linkOpen,setLinkOpen]=useState(false),[pairLink,setPairLink]=useState('');
  const inputId=useId(),busy=disabled||state.working||state.phase==='loading';
+ const linkId=useId();
  const run=async(operation:()=>Promise<unknown>)=>{setLocalError('');try{await operation();}catch(error){if(error instanceof Error&&error.name!=='AbortError')setLocalError(error.message);}};
  useEffect(()=>{if(state.credentials)void client.refreshDevices().catch(()=>{});},[client,state.credentials]);
  useEffect(()=>{if(!copied)return;const timeout=setTimeout(()=>setCopied(false),2500);return()=>clearTimeout(timeout);},[copied]);
@@ -49,6 +52,10 @@ export function CollectionSyncSettings({sync,disabled=false}:{sync:Sync;disabled
  return <section className="settings-group collection-sync" aria-labelledby="collection-sync-heading">
   <div className="sync-heading"><div className="sync-heading-icon"><Link2 size={21}/></div><div><h2 id="collection-sync-heading">{t('Ta collection, partout')}</h2><p>{t('Ton téléphone et ton PC. La même collection.')}</p></div><span className="sync-small-star" aria-hidden="true">✦</span></div>
   {state.available===false?<p className="sync-muted" role="status">{t('La synchronisation sera bientôt disponible sur ce site.')}</p>:<>
+   <button className="button secondary full-width sync-scan-button" type="button" disabled={busy} aria-expanded={scanning} aria-controls={scanning?'sync-camera-panel':undefined} onClick={()=>setScanning(value=>!value)}><Camera size={20}/>{t('Scanner un QR code')}</button>
+   {scanning?<PairingScanner onClose={()=>setScanning(false)} onDetected={value=>{setScanning(false);void run(()=>client.acceptPairLink(value));}}/>:null}
+   <button className="settings-row" type="button" disabled={busy} aria-expanded={linkOpen} onClick={()=>setLinkOpen(value=>!value)}><Link2 size={18}/><span>{t('Coller un lien d’association')}</span><ArrowRight size={16}/></button>
+   {linkOpen?<form className="sync-recovery" onSubmit={event=>{event.preventDefault();setScanning(false);void run(()=>client.acceptPairLink(pairLink));}}><label htmlFor={linkId}>{t('Lien d’association')}</label><textarea id={linkId} value={pairLink} onChange={event=>setPairLink(event.target.value)} rows={3} maxLength={2048} autoCapitalize="none" autoCorrect="off" spellCheck={false} required/><button className="button primary" type="submit" disabled={busy||!pairLink.trim()}>{t('Continuer')}</button></form>:null}
    {state.credentials?<>
     <div className={`sync-status sync-status-${state.phase}`} role="status">{state.phase==='syncing'?<LoaderCircle className="spin" size={17}/>:state.phase==='synced'?<Check size={17}/>:<ShieldCheck size={17}/>}<span>{t(phaseLabel[state.phase])}</span><button className="round-button" type="button" aria-label={t('Synchroniser maintenant')} disabled={busy||state.phase==='syncing'} onClick={()=>void run(()=>client.sync())}><RefreshCw size={17}/></button></div>
     <p className="sync-muted">{t('Chiffrée de bout en bout. Les changements se retrouvent à la prochaine ouverture, avec Internet.')}</p>
@@ -74,7 +81,7 @@ export function CollectionSyncSettings({sync,disabled=false}:{sync:Sync;disabled
    </>}
   </>}
   {state.notice?<p className="sync-notice" role="status"><Check size={17}/>{t(state.notice)}</p>:null}
-  {localError||state.error?<p className="inline-error" role="alert">{t(localError||state.error)}</p>:null}
+  {localError||state.error?<div className="sync-error-retry"><p className="inline-error" role="alert">{t(localError||state.error)}</p><button className="button secondary" type="button" disabled={busy||state.phase==='syncing'} onClick={()=>void run(()=>client.retry())}><RefreshCw size={16}/>{t('Réessayer')}</button></div>:null}
  </section>;
 }
 export function IncomingSyncPair({sync}:{sync:Sync}){
@@ -89,7 +96,7 @@ export function IncomingSyncPair({sync}:{sync:Sync}){
   <p>{t('Autoriser {name} à accéder à ta collection ?',{name:incoming.name??t('ce nouvel appareil')})}</p>
   <p className="sync-muted">{t('Les collections seront fusionnées. Tes stickers, dossiers, favoris et sons resteront disponibles sur les deux appareils.')}</p>
   <div className="sync-private-note"><ShieldCheck size={18}/><span>{t('Association privée. Tu peux déconnecter cet appareil à tout moment.')}</span></div>
-  {state.error?<p className="inline-error" role="alert">{t(state.error)}</p>:null}
+  {state.error?<div className="sync-error-retry"><p className="inline-error" role="alert">{t(state.error)}</p><button className="button secondary" type="button" disabled={state.working} onClick={()=>void client.retry().catch(()=>{})}><RefreshCw size={16}/>{t('Réessayer')}</button></div>:null}
   <div className="two-actions"><button className="button secondary" type="button" disabled={state.working} onClick={()=>client.dismissIncoming()}>{t('Annuler')}</button><button className="button primary" type="button" disabled={state.working||!incoming.name||state.available!==true} onClick={()=>void client.approve().catch(()=>{})}>{state.working?<LoaderCircle size={18} className="spin"/>:<Link2 size={18}/>} {t('Relier cet appareil')}</button></div>
  </section></div>;
 }

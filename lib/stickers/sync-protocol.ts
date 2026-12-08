@@ -22,6 +22,15 @@ export function decode64(value:string):Uint8Array<ArrayBuffer> {
  return Uint8Array.from(decoded,c=>c.charCodeAt(0));
 }
 export function randomSecret(){return encode64(crypto.getRandomValues(new Uint8Array(32)));}
+/** A scanned code only identifies a pairing on this site; it never navigates. */
+export function parsePairingLink(value:string,origin:string){
+ let address:URL;
+ try{if(value.length>2048)throw new Error();address=new URL(value.trim());}catch{throw new Error('Ce QR code est invalide.');}
+ if(address.origin!==origin||!['https:','http:'].includes(address.protocol)||address.username||address.password)throw new Error('Scanne un QR code Zapstick affiché sur ce site.');
+ const match=/^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(new URLSearchParams(address.hash.slice(1)).get('link')??'');
+ if(!match)throw new Error('Ce QR code est invalide.');
+ return {id:match[1],key:match[2]};
+}
 export function recoveryCode(credentials:SyncCredentials){
  if(!credentials.recovery)throw new Error('Le code de récupération est disponible sur l’appareil d’origine.');
  return `ZS1.${credentials.vaultId}.${credentials.key}.${credentials.recovery}`;

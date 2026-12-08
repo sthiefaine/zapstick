@@ -1,6 +1,8 @@
 # Synchroniser une collection personnelle
 
-Sur le PC : **Réglages → Afficher mon QR**. Scanner avec l’appareil photo du téléphone qui contient la collection, puis confirmer **Relier cet appareil**. La première confirmation active la synchronisation sur le téléphone. Les collections sont fusionnées, sans remplacer la collection du PC. Les prochains changements circulent automatiquement quand Zapstick est ouvert, visible et connecté à Internet. Les deux appareils peuvent être utilisés à des moments différents.
+Sur le PC : **Réglages → Afficher mon QR**. Sur le téléphone qui contient la collection : **Réglages → Scanner un QR code**, puis confirmer **Relier cet appareil**. La première confirmation active la synchronisation sur le téléphone. Les collections sont fusionnées, sans remplacer la collection du PC. Les prochains changements circulent automatiquement quand Zapstick est ouvert, visible et connecté à Internet. Les deux appareils peuvent être utilisés à des moments différents.
+
+Le scan intégré utilise la caméra arrière et le lecteur QR natif du navigateur, uniquement après appui sur le bouton et autorisation. Il nécessite HTTPS et un navigateur prenant en charge `BarcodeDetector` avec le format QR. Aucun flux caméra n’est transmis au serveur. Fermer le scan, masquer la page ou détecter un code valide arrête la caméra ; une autorisation accordée après fermeture est également libérée. Sur les navigateurs sans lecteur QR, utiliser l’appareil photo du téléphone ou **Coller un lien d’association**. Seuls les liens du même site sont acceptés, sans navigation ni association automatique.
 
 Le code est un QR standard avec correction d’erreurs Q, modules arrondis et cadre coloré. Il reste lisible par les appareils photo ordinaires ; aucun service externe ne génère le code. L’encodeur MIT de Kazuhiko Arase est conservé dans `vendor/qrcode`.
 
@@ -17,6 +19,12 @@ La synchronisation reste désactivée sans configuration explicite. Pour une app
 Le `docker-compose.yml` fourni configure déjà les deux variables et le volume nommé `zapstick-sync`. La racine de l’image reste en lecture seule ; seul ce volume privé est modifiable. Ne pas exposer le dossier dans `public` et sauvegarder le volume avec les autres sauvegardes serveur. Ne pas supprimer ce volume lors d’un redéploiement.
 
 Pour le développement : `ZAPSTICK_SYNC_ENABLED=true ZAPSTICK_SYNC_DIR=/chemin/absolu/prive SITE_URL=http://localhost:3000 npm run dev`. Pour scanner sur un téléphone, employer un domaine HTTPS accessible aux deux appareils. Un QR contenant `localhost` désigne le téléphone lui-même.
+
+## Si la connexion échoue
+
+« Hors connexion » indique que le navigateur se déclare hors ligne. Une requête échouée alors que le navigateur est en ligne affiche plutôt « Impossible de joindre le serveur de synchronisation » ; un délai dépassé, une réponse HTML du proxy ou l’absence de chiffrement HTTPS ont leurs propres messages. **Réessayer** vérifie de nouveau le service et reprend la synchronisation sans effacer la collection. Le retour du réseau déclenche aussi une tentative immédiate. Les navigateurs mobiles sans `AbortSignal.any` utilisent la composition de signaux locale.
+
+Vérifier `/api/sync/status` : la réponse doit être un objet JSON avec `enabled: true`. `enabled: false` indique que les variables ci-dessus manquent ; une réponse HTML indique un problème de routage ou de proxy. Vérifier également l’accès en écriture au volume pour UID/GID 1001 et la correspondance de `SITE_URL` avec l’origine HTTPS utilisée sur les deux appareils.
 
 ## Données et fonctionnement
 
@@ -35,4 +43,4 @@ Pour le développement : `ZAPSTICK_SYNC_ENABLED=true ZAPSTICK_SYNC_DIR=/chemin/a
 
 ## Validation
 
-Exécuter `node --test tests/collection-sync.mjs tests/collection-sync-client.mjs tests/collection-sync-guard.mjs tests/runtime-guard.mjs tests/privacy.mjs tests/audio-storage.mjs tests/i18n.mjs`, puis les types et le build Coolify. Vérifier aussi le scan physique sur téléphone, les collections des deux côtés avant association, les ajouts hors connexion, la suppression d’un élément, la récupération et la révocation d’un appareil.
+Exécuter `node --test tests/qr-scanner.mjs tests/collection-sync.mjs tests/collection-sync-client.mjs tests/collection-sync-guard.mjs tests/runtime-guard.mjs tests/privacy.mjs tests/audio-storage.mjs tests/i18n.mjs`, puis les types et le build Coolify. Vérifier aussi le scan physique sur téléphone, les collections des deux côtés avant association, les ajouts hors connexion, la suppression d’un élément, la récupération et la révocation d’un appareil.

@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import ts from 'typescript';
 const compile=source=>ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-const load=(source,modules={})=>{const compiledModule={exports:{}};new Function('require','module','exports',compile(source))(name=>{if(!(name in modules))throw new Error('Unmocked import: '+name);return modules[name];},compiledModule,compiledModule.exports);return compiledModule.exports;};
+const load=(source,modules={},browserGlobals={})=>{const compiledModule={exports:{}};new Function('require','module','exports',...Object.keys(browserGlobals),compile(source))(name=>{if(!(name in modules))throw new Error('Unmocked import: '+name);return modules[name];},compiledModule,compiledModule.exports,...Object.values(browserGlobals));return compiledModule.exports;};
 const protocol=load(await readFile(new URL('../lib/stickers/sync-protocol.ts',import.meta.url),'utf8'));
 const clientSource=await readFile(new URL('../lib/stickers/sync-client.ts',import.meta.url),'utf8');
 const serverSource=ts.transpileModule(await readFile(new URL('../lib/server/collection-sync.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
@@ -18,17 +18,17 @@ async function setup(t){
  const window=new EventTarget(),document=new EventTarget();document.visibilityState='hidden';
  for(const [key,value] of Object.entries({window,document,navigator:{userAgent:'Test PC',onLine:true},location:{href:'https://zapstick.test/fr',pathname:'/fr',origin:'https://zapstick.test'},history:{state:null,replaceState(){}}}))Object.defineProperty(globalThis,key,{configurable:true,value});
  const env={SITE_URL:'https://zapstick.test',ZAPSTICK_SYNC_ENABLED:'true',ZAPSTICK_SYNC_DIR:root},server=createCollectionSyncHandler({env:()=>env});
- const requests=[];let beforePut,afterWrite;
- const transport=async(path,options)=>{requests.push({path,options});if(options.method==='PUT'&&beforePut){const fn=beforePut;beforePut=undefined;await fn();}return server(new Request('https://zapstick.test'+path,{...options,headers:{...options.headers,Origin:env.SITE_URL}}));};
- const device=(initial,sharedRecords)=>{
+ const requests=[];let beforePut,afterWrite,networkError,statusResponse;
+ const transport=async(path,options)=>{requests.push({path,options});if(networkError)throw networkError;if(path==='/api/sync/status'&&statusResponse)return statusResponse();if(options.method==='PUT'&&beforePut){const fn=beforePut;beforePut=undefined;await fn();}return server(new Request('https://zapstick.test'+path,{...options,headers:{...options.headers,Origin:env.SITE_URL}}));};
+ const device=(initial,sharedRecords,browserGlobals={})=>{
   let local=structuredClone(initial),commits=0,disabled=false;const records=sharedRecords??new Map();
   const store={readSyncRecord:async key=>structuredClone(records.get(key)),writeSyncRecord:async(key,value)=>{if(value===undefined)records.delete(key);else records.set(key,structuredClone(value));if(afterWrite){const fn=afterWrite;afterWrite=undefined;await fn(key,value);}},createBackup:async value=>new Blob([JSON.stringify({...value,audioLibrary:[]})],{type:'application/json'}),restore:async file=>JSON.parse(await file.text()),commitSynchronizedWorkspace:async(value,journal)=>{commits++;records.set('disk',structuredClone(value));records.set('sync-journal',structuredClone(journal));}};
-  const {CollectionSyncClient}=load(clientSource,{'./store':store,'./audio-library':{loadAudioLibrary:async()=>[],AUDIO_LIBRARY_CHANGED:'audio-changed'},'./sync-protocol':protocol});
+  const {CollectionSyncClient}=load(clientSource,{'./store':store,'./audio-library':{loadAudioLibrary:async()=>[],AUDIO_LIBRARY_CHANGED:'audio-changed'},'./sync-protocol':protocol},browserGlobals);
   const client=new CollectionSyncClient({getCollection:()=>local,beforeRead:async()=>{},apply:value=>{local=value;},disabled:()=>disabled},transport);clients.push(client);
   return {client,records,get:()=>local,set:value=>{local=value;},commits:()=>commits,disable:value=>{disabled=value;}};
  };
  t.after(async()=>{for(const c of clients)c.stop();for(const [key,value] of saved){if(value)Object.defineProperty(globalThis,key,value);else delete globalThis[key];}await rm(root,{recursive:true,force:true});});
- return {device,requests,document,beforePut:fn=>{beforePut=fn;},afterWrite:fn=>{afterWrite=fn;}};
+ return {device,requests,document,beforePut:fn=>{beforePut=fn;},afterWrite:fn=>{afterWrite=fn;},networkError:value=>{networkError=value;},statusResponse:value=>{statusResponse=value;}};
 }
 test('real pairing, client-side encryption, two-way merge, offline edit, recovery and revoke',async t=>{
  const f=await setup(t),phone=f.device(collection([media('phone')])),pc=f.device(collection([media('pc')]));
@@ -78,4 +78,38 @@ test('erasure during activation cannot reinsert credentials after the reset',asy
 
 test('offline disconnect clears local credentials without waiting for a network request',async t=>{
  const f=await setup(t),phone=f.device(collection([media('one')]));await phone.client.start();await phone.client.activate();navigator.onLine=false;const count=f.requests.length;await phone.client.disconnect();assert.equal(f.requests.length,count);assert.equal(phone.records.has('sync-credentials'),false);assert.equal(phone.get().stickers.length,1);
+});
+
+test('a failed server connection while online is not reported as offline and retry clears the error',async t=>{
+ const f=await setup(t),phone=f.device(collection([media('one')]));f.networkError(new TypeError('Failed to fetch'));
+ await phone.client.start();assert.equal(phone.client.getSnapshot().phase,'error');assert.match(phone.client.getSnapshot().error,/joindre le serveur/);assert.doesNotMatch(phone.client.getSnapshot().error,/Hors connexion/);
+ f.networkError(undefined);await phone.client.retry();assert.equal(phone.client.getSnapshot().available,true);assert.equal(phone.client.getSnapshot().phase,'local');assert.equal(phone.client.getSnapshot().error,'');
+});
+test('offline events show the network state and reconnect retries immediately without erasing local media',async t=>{
+ const f=await setup(t),phone=f.device(collection([media('one')]));await phone.client.start();await phone.client.activate();
+ navigator.onLine=false;window.dispatchEvent(new Event('offline'));assert.equal(phone.client.getSnapshot().phase,'offline');assert.match(phone.client.getSnapshot().error,/Hors connexion/);
+ navigator.onLine=true;f.document.visibilityState='visible';window.dispatchEvent(new Event('online'));await until(()=>phone.client.getSnapshot().phase==='synced');assert.equal(phone.client.getSnapshot().error,'');assert.equal(phone.get().stickers.length,1);
+});
+test('an unrelated TypeError during local sync is never mislabeled as a lost connection',async t=>{
+ const f=await setup(t),phone=f.device(collection([media('one')]));await phone.client.start();await phone.client.activate();
+ phone.client.configure({getCollection:()=>{throw new TypeError('local failure');},beforeRead:async()=>{},apply:()=>{},disabled:()=>false});
+ await assert.rejects(phone.client.sync(),/local failure/);assert.equal(phone.client.getSnapshot().phase,'error');assert.doesNotMatch(phone.client.getSnapshot().error,/Hors connexion|joindre le serveur/);assert.equal(phone.get().stickers.length,1);
+});
+test('an HTML response or malformed status reports a server response error',async t=>{
+ const f=await setup(t),phone=f.device(collection());f.statusResponse(()=>new Response('<html>proxy error</html>'));
+ await phone.client.start();assert.match(phone.client.getSnapshot().error,/réponse invalide/);
+ f.statusResponse(()=>Response.json({}));await assert.rejects(phone.client.retry(),/réponse invalide/);
+ f.statusResponse(undefined);await phone.client.retry();assert.equal(phone.client.getSnapshot().error,'');
+});
+test('pairing through the scanner waits for explicit approval and never visits another origin',async t=>{
+ const f=await setup(t),phone=f.device(collection([media('phone')])),pc=f.device(collection([media('pc')]));await phone.client.start();await pc.client.start();await pc.client.createPair();
+ const pair=pc.client.getSnapshot().pair;await phone.client.acceptPairLink(pair.url);assert.ok(phone.client.getSnapshot().incoming.name);assert.equal(phone.client.getSnapshot().credentials,undefined);assert.equal(f.requests.filter(r=>r.options.method==='PUT').length,0);
+ const before=f.requests.length;await assert.rejects(phone.client.acceptPairLink(pair.url.replace('https://zapstick.test','https://evil.test')),/Zapstick/);assert.equal(f.requests.length,before);
+ await phone.client.approve();f.document.visibilityState='visible';f.document.dispatchEvent(new Event('visibilitychange'));await until(()=>pc.get().stickers.length===2);await phone.client.sync();assert.equal(phone.get().stickers.length,2);
+});
+test('sync works on browsers without AbortSignal.any or AbortSignal.timeout',async t=>{
+ const f=await setup(t),phone=f.device(collection([media('one')]),undefined,{AbortSignal:{}});await phone.client.start();await phone.client.activate();assert.equal(phone.client.getSnapshot().phase,'synced');await phone.client.disconnect();assert.equal(phone.client.getSnapshot().phase,'local');
+});
+test('an insecure browser explains the HTTPS requirement before creating a server collection',async t=>{
+ const f=await setup(t),phone=f.device(collection([media('one')]),undefined,{globalThis:{isSecureContext:false,crypto:globalThis.crypto}});await phone.client.start();assert.equal(phone.client.getSnapshot().phase,'error');assert.match(phone.client.getSnapshot().error,/HTTPS/);assert.doesNotMatch(phone.client.getSnapshot().error,/Hors connexion/);assert.equal(f.requests.length,0);assert.equal(phone.get().stickers.length,1);
 });

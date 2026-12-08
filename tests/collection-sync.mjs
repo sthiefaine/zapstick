@@ -14,6 +14,12 @@ const collection=(stickers=[],extra={})=>({version:1,stickers,packs:[],folders:[
 const initial=async(value,device=A)=>(await p.captureChanges(value,p.emptyJournal(),device)).pending;
 const journal=async doc=>({clock:doc.clock,baseline:await p.collectionFingerprints(p.materializeCollection(doc)),pending:p.emptyDocument()});
 
+test('scanned pairing links accept only this site and a complete private pairing fragment',()=>{
+ const link=`https://zapstick.test/fr#link=${A}.${p.randomSecret()}`;
+ assert.equal(p.parsePairingLink(link,'https://zapstick.test').id,A);
+ for(const value of [link.replace('zapstick.test','evil.test'),link.replace('/fr','@evil.test/fr'),link.replace('https:','javascript:'),'/fr#link=a.b',link.replace('#link=','#edit='),'https://zapstick.test/fr#link=a.b','x'.repeat(2049)])assert.throws(()=>p.parsePairingLink(value,'https://zapstick.test'));
+});
+
 test('AES-GCM uses unique nonces, authenticates the vault and rejects tampering or another key',async()=>{
  const key=p.randomSecret(),payload={private:'a personal sticker'},bytes=await p.encryptSync(payload,key,'vault:first');
  assert.deepEqual(await p.decryptSync(bytes,key,'vault:first'),payload);
