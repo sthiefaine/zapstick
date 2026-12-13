@@ -14,7 +14,7 @@ function loadTS(file) {
  const require = specifier => specifier.startsWith('.') ? loadTS(path.resolve(path.dirname(absolute), specifier + (path.extname(specifier) ? '' : '.ts'))) : nodeRequire(specifier);
  new Function('require', 'module', 'exports', code)(require, module, module.exports); return module.exports;
 }
-const { normalizeTrim, moveTrimHandle, gifFrameTimings, frameIndexAt, formatTimelineTime } = loadTS('lib/stickers/timeline.ts');
+const { normalizeTrim, moveTrimHandle, gifFrameTimings, frameIndexAt, formatTimelineTime, animationLimit, limitFor, ANIMATION_LIMITS, DEFAULT_ANIMATION_SECONDS, LONG_ANIMATION_SECONDS, MAX_ANIMATION_SECONDS } = loadTS('lib/stickers/timeline.ts');
 test('trim bounds respect media duration, the six-second maximum and very short GIFs', () => {
  assert.deepEqual(normalizeTrim(20, 0, 99), { start: 0, duration: 6 });
  assert.deepEqual(normalizeTrim(20, 19, 3), { start: 17, duration: 3 });
@@ -35,6 +35,25 @@ test('both trim handles can travel across long media without inverting or exceed
  assert.deepEqual(moveTrimHandle(20, { start: 0, duration: 3 }, 'end', 12), { start: 6, duration: 6 });
  assert.deepEqual(moveTrimHandle(20, { start: 8, duration: 6 }, 'start', 0), { start: 0, duration: 6 });
 });
+test('six seconds is the default; nine only when the long format is asked for', () => {
+ assert.deepEqual([...ANIMATION_LIMITS], [6, 9]); assert.equal(DEFAULT_ANIMATION_SECONDS, 6); assert.equal(LONG_ANIMATION_SECONDS, 9); assert.equal(MAX_ANIMATION_SECONDS, 9);
+ for (const value of [undefined, null, 6, 0, 7, 12, '9', NaN, Infinity]) assert.equal(animationLimit(value), 6, String(value));
+ assert.equal(animationLimit(9), 9);
+ // A saved sticker opens under the shortest limit that holds it.
+ for (const duration of [undefined, NaN, 0, 3, 6, 6.1]) assert.equal(limitFor(duration), 6, String(duration));
+ for (const duration of [6.11, 7.5, 9, 9.1]) assert.equal(limitFor(duration), 9, String(duration));
+ assert.deepEqual(normalizeTrim(20, 0, 99, 9), { start: 0, duration: 9 });
+ assert.deepEqual(normalizeTrim(20, 15, 9, 9), { start: 11, duration: 9 });
+ assert.deepEqual(normalizeTrim(7.5, 2, 9, 9), { start: 0, duration: 7.5 });
+ // Coming back to six seconds keeps the beginning of the selection.
+ assert.deepEqual(normalizeTrim(20, 4, 9, 6), { start: 4, duration: 6 });
+ assert.deepEqual(moveTrimHandle(20, { start: 0, duration: 3 }, 'end', 15, 9), { start: 6, duration: 9 });
+ assert.deepEqual(moveTrimHandle(20, { start: 10, duration: 9 }, 'start', 0, 9), { start: 0, duration: 9 });
+ for (const limit of [6, 9]) for (const total of [.02, 3, 6, 9, 20, 120]) for (const edge of ['start', 'end']) for (const value of [-100, 0, total / 2, total, total + 100, NaN]) {
+  const result = moveTrimHandle(total, { start: total / 3, duration: 8 }, edge, value, limit);
+  assert.ok(result.start >= 0 && result.duration > 0 && result.duration <= limit + 1e-10 && result.start + result.duration <= total + 1e-10, JSON.stringify({ limit, total, edge, value, result }));
+ }
+});
 test('GIF timings match exporter delays and seeking selects the correct frame', () => {
  const { ends, duration } = gifFrameTimings([50, 150, 0, 10, undefined]);
  assert.deepEqual(ends, [.05, .2, .3, .32, .42]); assert.equal(duration, .42);
@@ -50,7 +69,7 @@ function tinyGif() {
 function repeatedGif(count){const header=[71,73,70,56,57,97,1,0,1,0,128,0,0,255,0,0,0,0,255],frame=[33,249,4,0,10,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0];return new Blob([new Uint8Array([...header,...Array.from({length:count},()=>frame).flat(),59])],{type:'image/gif'});}
 test('local GIF preview reads the real duration, seeks forward and backward and disposes canvases', async () => {
  const originalDocument = globalThis.document, originalImageData = globalThis.ImageData, canvases = [];
- class FakeImageData { constructor(data, width, height) { this.data = data; this.width = width; this.height = height; } }
+ class FakeImageData { constructor(data, width, height) { if (typeof data === 'number') { this.width = data; this.height = width; this.data = new Uint8ClampedArray(data * width * 4); } else { this.data = data; this.width = width; this.height = height; } } }
  function canvas() {
   const element = { width: 300, height: 150, pixel: [0,0,0,0] };
   element.getContext = () => ({ clearRect() { element.pixel = [0,0,0,0]; }, putImageData(image) { element.pixel = [...image.data.slice(0, 4)]; }, getImageData() { return new FakeImageData(new Uint8ClampedArray(element.pixel), 1, 1); }, drawImage(source) { element.pixel = [...source.pixel]; } });

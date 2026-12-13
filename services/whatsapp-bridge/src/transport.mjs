@@ -315,7 +315,7 @@ export function createWhatsAppTransport({
     if (!privateJid(recipient)) throw failure('invalid_recipient', 'Invalid WhatsApp conversation.');
     if (signal?.aborted) throw failure('expired', 'The transfer has expired.');
     if (!['static', 'animated'].includes(kind)) throw failure('invalid_media', 'Invalid sticker kind.');
-    if (oggPath && (!soundEnabled || kind !== 'animated' || !Number.isFinite(duration) || duration <= 0 || duration > 6)) throw failure('unsupported_sound', 'Native sticker sound is not enabled.');
+    if (oggPath && (!soundEnabled || kind !== 'animated' || !Number.isFinite(duration) || duration <= 0 || duration > 9)) throw failure('unsupported_sound', 'Native sticker sound is not enabled.');
     const currentSocket = socket;
     let handedOff = false, messageId;
     const check = () => {

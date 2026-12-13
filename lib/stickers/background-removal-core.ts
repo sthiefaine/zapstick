@@ -4,7 +4,9 @@ export const BACKGROUND_MODEL_BYTES=4574861;
 export const BACKGROUND_MODEL_SHA256='309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8';
 export const BACKGROUND_MAX_EDGE=1024;
 export const BACKGROUND_MAX_PIXELS=16_000_000;
-export const BACKGROUND_ANIMATION_LIMITS={edge:512,durationMs:6000,maxFps:8,maxFrames:48,inputBytes:12*1024*1024,encodedBytes:12*1024*1024,timeoutMs:360_000} as const;
+/** `durationMs` follows the long sticker format (nine seconds). `maxFrames` bounds
+ * the work whatever the length: a longer clip is processed at a lower frame rate. */
+export const BACKGROUND_ANIMATION_LIMITS={edge:512,durationMs:9000,maxFps:8,maxFrames:48,inputBytes:12*1024*1024,encodedBytes:12*1024*1024,timeoutMs:360_000} as const;
 export type BackgroundErrorCode='unsupported'|'invalid-image'|'too-large'|'animated'|'download'|'model'|'timeout'|'cancelled'|'busy'|'invalid-animation'|'animation-too-large'|'encoding';
 export type BackgroundProgress={stage:'preparing'|'downloading'|'processing';percent?:number};
 export class BackgroundRemovalError extends Error{

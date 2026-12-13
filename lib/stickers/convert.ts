@@ -1,12 +1,19 @@
-import {muxWebp} from './webp-mux';
+import {muxWebp,type WebpMuxFrame} from './webp-mux';
 import {inferMediaKind} from './media-kind';
 import type {AnimationPreview} from './animation-preview';
 import {paintOverlays,type OverlayOptions} from './overlays';
-import {MAX_ANIMATION_SECONDS} from './timeline';
+import {DEFAULT_ANIMATION_SECONDS,animationLimit} from './timeline';
+import {SPARSE_SAVING,planFrame,type FramePatch} from './webp-delta';
+import {ANIMATION_BYTES,FIRST_ENCODING,PROBE_QUALITIES,TYPICAL_SIZES,nextEncoding,qualityModel,type Encoding,type QualityModel} from './animation-budget';
 import {normalizeFrame} from './framing';
-export type EditOptions=OverlayOptions & {zoom:number;rotation:number;text:string;background:string;animated:boolean;duration:number;start:number;offsetX?:number;offsetY?:number;holdStill?:boolean};
-export const defaults:EditOptions={zoom:1,rotation:0,text:'',background:'transparent',animated:true,duration:MAX_ANIMATION_SECONDS,start:0,offsetX:0,offsetY:0};
+export type EditOptions=OverlayOptions & {zoom:number;rotation:number;text:string;background:string;animated:boolean;duration:number;start:number;offsetX?:number;offsetY?:number;holdStill?:boolean;
+ /** Longest animation this edit may produce, in seconds: six unless the long format was chosen. */
+ limit?:number};
+export const defaults:EditOptions={zoom:1,rotation:0,text:'',background:'transparent',animated:true,duration:DEFAULT_ANIMATION_SECONDS,start:0,offsetX:0,offsetY:0};
 function canvas(){const c=document.createElement('canvas');c.width=c.height=512;return c;}
+/** Bytes an ANMF frame adds around its image in the file. */
+const FRAME_OVERHEAD=32,MAX_PASSES=5;
+function draw(part:HTMLCanvasElement,patch:FramePatch){part.width=patch.width;part.height=patch.height;part.getContext('2d')!.putImageData(new ImageData(patch.pixels as Uint8ClampedArray<ArrayBuffer>,patch.width,patch.height),0,0);return part;}
 export function paint(c:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,o:EditOptions){const ctx=c.getContext('2d')!;ctx.clearRect(0,0,512,512);if(o.background!=='transparent'){ctx.fillStyle=o.background;ctx.fillRect(0,0,512,512);}
  // Validated like the preview: a non-finite value would silently skip the drawing.
  const frame=normalizeFrame(o,{w,h}),ratio=Math.min(512/w,512/h)*frame.zoom;ctx.save();ctx.imageSmoothingQuality='high';ctx.translate(256+frame.offsetX,256+frame.offsetY);ctx.rotate(frame.rotation*Math.PI/180);ctx.drawImage(source,-w*ratio/2,-h*ratio/2,w*ratio,h*ratio);ctx.restore();paintOverlays(ctx,o);
@@ -64,7 +71,8 @@ async function webp(canvas:HTMLCanvasElement,quality:number,signal?:AbortSignal)
 export {muxWebp} from './webp-mux';
 export async function convert(blob:Blob,o:EditOptions,onProgress:(n:number)=>void,signal?:AbortSignal):Promise<{blob:Blob;animated:boolean}>{
  checkSignal(signal);const controller=new AbortController(),relay=()=>controller.abort(signal?.reason);signal?.addEventListener('abort',relay,{once:true});
- const timer=setTimeout(()=>controller.abort(new Error('La préparation de l’animation prend trop de temps. Essaie un média plus court.')),90000),operation=controller.signal;
+ // A long sticker has half as many frames again to read and encode.
+ const timer=setTimeout(()=>controller.abort(new Error('La préparation de l’animation prend trop de temps. Essaie un média plus court.')),o.duration>DEFAULT_ANIMATION_SECONDS?135000:90000),operation=controller.signal;
  const url=URL.createObjectURL(blob),c=canvas();
  let video:HTMLVideoElement|undefined,preview:AnimationPreview|undefined,frame:HTMLCanvasElement|undefined;
  try{
@@ -81,23 +89,63 @@ export async function convert(blob:Blob,o:EditOptions,onProgress:(n:number)=>voi
   }else{
    const image=await loadImage(url,operation);frameAt=async()=>({source:image,w:image.naturalWidth,h:image.naturalHeight});
   }
-  if(o.holdStill){const held=await frameAt(Number.isFinite(o.start)?o.start:0);frameAt=async()=>held;duration=Math.min(6,o.duration);}
+  if(o.holdStill){const held=await frameAt(Number.isFinite(o.start)?o.start:0);frameAt=async()=>held;duration=Math.min(animationLimit(o.limit),o.duration);}
   if(!o.animated||(!isVideo&&!animatedImage&&!o.holdStill)){
    const source=await frameAt(Number.isFinite(o.start)?o.start:0);paint(c,source.source,source.w,source.h,o);
    for(const quality of [.9,.75,.55,.35,.18]){const result=await webp(c,quality,operation);if(result.size<=100*1024)return{blob:result,animated:false};}
    throw new Error('L’image dépasse 100 Ko. Réduis le zoom ou simplifie le fond.');
   }
-  const start=Math.min(Math.max(0,o.holdStill?0:Number.isFinite(o.start)?o.start:0),Math.max(0,duration-.001)),length=Math.min(o.duration,6,duration-start);
+  const start=Math.min(Math.max(0,o.holdStill?0:Number.isFinite(o.start)?o.start:0),Math.max(0,duration-.001)),length=Math.min(o.duration,animationLimit(o.limit),duration-start);
   if(!Number.isFinite(length)||length<=0)throw new Error('Choisis une durée d’animation valide.');
-  for(let pass=0;pass<3;pass++){
-   const fps=[12,8,5][pass],quality=[.68,.42,.22][pass],count=o.holdStill||!isVideo&&!animatedImage?2:Math.max(2,Math.ceil(length*fps)),frames:{bytes:Uint8Array;duration:number}[]=[];
+  // A held image is two identical frames: WhatsApp only plays a sticker as animated from two frames on.
+  const moving=(isVideo||animatedImage)&&!o.holdStill,context=c.getContext('2d',{willReadFrequently:moving})!,part=document.createElement('canvas');
+  const encode=async(encoding:Encoding,pass:number):Promise<{blob?:Blob;bytes:number;model?:QualityModel}>=>{
+   const count=moving?Math.max(2,Math.ceil(length*encoding.fps)):2,frames:WebpMuxFrame[]=[];
+   // The first pass also encodes a few frames at lower qualities, to learn what this clip gains from them.
+   const probes=pass===0&&moving?new Map<number,number>():undefined,every=Math.max(1,Math.floor(count/8));
+   const still=async(target:HTMLCanvasElement)=>new Uint8Array(await withSignal((await webp(target,encoding.quality,operation)).arrayBuffer(),operation));
+   let total=0,first=0,shown:Uint8ClampedArray|undefined;
    for(let index=0;index<count;index++){
     checkSignal(operation);const source=await frameAt(start+(index/count)*length);paint(c,source.source,source.w,source.h,o);
-    frames.push({bytes:new Uint8Array(await withSignal((await webp(c,quality,operation)).arrayBuffer(),operation)),duration:Math.round((index+1)*length*1000/count)-Math.round(index*length*1000/count)});
-    onProgress(Math.round(((pass+index/count)/3)*100));
+    const span=Math.round((index+1)*length*1000/count)-Math.round(index*length*1000/count);
+    let bytes:Uint8Array,patch:FramePatch|null=null,target=c;
+    if(!moving)bytes=await still(c);
+    else{
+     const pixels=context.getImageData(0,0,512,512).data,plan=shown?planFrame(shown,pixels,512,512):undefined;
+     // Only what changed since the previous frame is encoded; a frame where nothing moved just makes it last longer.
+     if(plan===null){frames[frames.length-1].duration+=span;continue;}
+     shown=pixels;
+     if(!plan)bytes=await still(c);
+     else{
+      patch=plan.whole;target=draw(part,patch);bytes=await still(target);
+      const sparse=plan.sparse?await still(draw(part,plan.sparse)):null;
+      if(sparse&&sparse.length<=bytes.length*(1-SPARSE_SAVING)){patch=plan.sparse!;bytes=sparse;}
+      else if(sparse)target=draw(part,patch);
+     }
+    }
+    frames.push({bytes,duration:span,...(patch?{x:patch.x,y:patch.y,width:patch.width,height:patch.height,blend:patch.blend}:{})});total+=bytes.length+FRAME_OVERHEAD;first||=total;
+    if(probes&&index%every===0){probes.set(encoding.quality,(probes.get(encoding.quality)??0)+bytes.length);for(const quality of PROBE_QUALITIES)probes.set(quality,(probes.get(quality)??0)+(await webp(target,quality,operation)).size);}
+    // Each pass is half of what remains: the bar keeps moving and never goes back.
+    onProgress(Math.round((1-.5**pass*(1-.5*(index+1)/count))*100));
+    // Too large already: the rest of the clip is extrapolated from its frames so far.
+    if(total>ANIMATION_BYTES&&index<count-1)return{bytes:first+(total-first)*(count-1)/Math.max(1,index),model:probes&&qualityModel(probes)};
    }
-   checkSignal(operation);const result=muxWebp(frames,{loopCount:preview?.loopCount});if(result.size<=500*1024){onProgress(100);checkSignal(operation);return{blob:result,animated:true};}
-  }
+   if(frames.length===1){
+    // Nothing moved in the whole clip: a second, minimal frame keeps it an animation.
+    const whole=frames[0].duration,half=Math.max(8,Math.round(whole/2)),corner={x:0,y:0,width:2,height:2};
+    frames[0].duration=half;frames.push({bytes:await still(draw(part,{...corner,pixels:context.getImageData(0,0,2,2).data,blend:false})),duration:Math.max(8,whole-half),...corner});
+   }
+   checkSignal(operation);const blob=muxWebp(frames,{loopCount:preview?.loopCount});
+   return blob.size<=ANIMATION_BYTES?{blob,bytes:blob.size}:{bytes:blob.size,model:probes&&qualityModel(probes)};
+  };
+  try{
+   let model=TYPICAL_SIZES;
+   for(let pass=0,encoding:Encoding|null=FIRST_ENCODING;encoding&&pass<MAX_PASSES;pass++){
+    const result=await encode(encoding,pass);
+    if(result.blob){onProgress(100);checkSignal(operation);return{blob:result.blob,animated:true};}
+    model=result.model??model;encoding=nextEncoding(encoding,result.bytes,model);
+   }
+  }finally{part.width=part.height=0;}
   throw new Error('L’animation dépasse 500 Ko. Essaie une durée plus courte ou « Image fixe ».');
  }catch(error){checkSignal(operation);throw error;}finally{
   clearTimeout(timer);signal?.removeEventListener('abort',relay);preview?.dispose();if(frame)frame.width=frame.height=0;

@@ -105,8 +105,11 @@ test('real VP8 and VP8L dimensions and version bits cannot be hidden by a 512px 
 });
 
 test('animation raw timing, total duration, frame bounds and ordering remain bounded', () => {
-  for (const delays of [[0, 100], [7, 100], [3001, 3000], [100]]) assert.throws(() => validateMedia({visual: animated(delays)}), invalid);
+  for (const delays of [[0, 100], [7, 100], [4501, 4500], [100]]) assert.throws(() => validateMedia({visual: animated(delays)}), invalid);
   assert.deepEqual(validateMedia({visual: animated(Array(750).fill(8))}), {kind: 'animated', duration: 6});
+  // The app's long format: nine seconds, not a millisecond more.
+  assert.deepEqual(validateMedia({visual: animated([4500, 4500])}), {kind: 'animated', duration: 9});
+  assert.deepEqual(validateMedia({visual: animated([3001, 3000])}), {kind: 'animated', duration: 6.001});
   assert.throws(() => validateMedia({visual: animated(Array(751).fill(8))}), invalid);
   for (const options of [{x: 2}, {width: 513}, {height: 511}, {flags: 0x80}]) {
     assert.throws(() => validateMedia({visual: animated([100, 150], options)}), invalid);
@@ -147,7 +150,7 @@ test('malformed WAV formats, byte rates, chunks, durations and lengths are rejec
   corrupt.push(riff('WAVE', [chunk('fmt ', parts[0].bytes), chunk('fmt ', parts[0].bytes), chunk('data', parts[1].bytes)]));
   corrupt.push(riff('WAVE', [chunk('fmt ', parts[0].bytes), chunk('data', parts[1].bytes), chunk('data', parts[1].bytes)]));
   corrupt.push(riff('WAVE', [chunk('fmt ', parts[0].bytes), chunk('data', Buffer.alloc(3))]));
-  corrupt.push(wav({frames: 0}), wav({duration: 6.101}), Buffer.concat([wav(), Buffer.from([0])]), wav().subarray(0, 42));
+  corrupt.push(wav({frames: 0}), wav({duration: 9.101}), Buffer.concat([wav(), Buffer.from([0])]), wav().subarray(0, 42));
   for (const sound of corrupt) assert.throws(() => validateMedia({visual, sound}), invalid);
   assert.throws(() => validateMedia({visual, sound: Buffer.alloc(MEDIA_LIMITS.soundBytes + 1)}), tooLarge);
 });

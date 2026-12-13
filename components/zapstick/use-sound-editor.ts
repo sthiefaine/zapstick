@@ -12,7 +12,7 @@ function replaceSlot<T>(values:readonly[T,T],index:SoundSlot,value:T):Pair<T>{re
 const audioMessage=(error:unknown)=>error instanceof Error?error.message:'Audio indisponible sur ce navigateur.';
 
 /** Each slot owns its source and recipe; visual cutouts never replace the audio. */
-export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>void,onError:(message:string)=>void,visualStart=0,length=3){
+export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>void,onError:(message:string)=>void,visualStart=0,length=3,recordingLimit=6){
  const [tracks,setTracks]=useState<Pair<AudioTrack|null>>([null,null]),[recipes,setRecipes]=useState<Pair<AudioRecipe>>(emptyRecipes),[selected,setSelected]=useState<SoundSlot>(0);
  const [pending,setPending]=useState(false),[microphone,setMicrophone]=useState<MicrophoneState>('idle'),[elapsed,setElapsed]=useState(0),[originalAvailable,setOriginalAvailable]=useState<Pair<boolean>>([false,false]),[busySlot,setBusySlot]=useState<SoundSlot|null>(null);
  const [refreshing,setRefreshing]=useState(false),excerptOperation=useRef<AbortController|null>(null);
@@ -114,7 +114,7 @@ export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>voi
  async function record(){
   if(mic.current||operation.current)return;
   const index=selected,controller=new AbortController();operation.current={controller,index};callbacks.current.onPause();setElapsed(0);setBusySlot(index);
-  const session=createMicrophoneSession({onState:value=>{if(operation.current?.controller===controller)setMicrophone(value);},onElapsed:value=>{if(operation.current?.controller===controller)setElapsed(value);}});mic.current=session;
+  const session=createMicrophoneSession({seconds:recordingLimit,onState:value=>{if(operation.current?.controller===controller)setMicrophone(value);},onElapsed:value=>{if(operation.current?.controller===controller)setElapsed(value);}});mic.current=session;
   try{
    const blob=await session.record(controller.signal);
    if(controller.signal.aborted)return;

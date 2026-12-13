@@ -7,8 +7,11 @@ export const MEDIA_LIMITS = Object.freeze({
   staticBytes: 100 * 1024,
   animatedBytes: 500 * 1024,
   soundBytes: Math.ceil(2.4 * 1024 * 1024),
-  seconds: 6,
-  soundSeconds: 6.1,
+  // What the app may send or receive: its long format is nine seconds.
+  seconds: 9,
+  soundSeconds: 9.1,
+  // What the bot builds itself in a conversation stays at six.
+  createSeconds: 6,
   frames: 750,
   opusBytes: 128 * 1024,
   encodeTimeoutMs: 15_000,
@@ -262,7 +265,7 @@ export async function encodeOpus({inputPath, outputPath, signal} = {}) {
         '-map', '0:a:0', '-vn', '-sn', '-dn', '-map_metadata', '-1',
         '-c:a', 'libopus', '-application', 'audio', '-b:a', '64000', '-vbr', 'on',
         '-ar', '48000', '-ac', String(audio.channels), '-frame_duration', '20',
-        '-threads', '1', '-t', '6.1', '-f', 'ogg', 'pipe:1',
+        '-threads', '1', '-t', String(MEDIA_LIMITS.soundSeconds), '-f', 'ogg', 'pipe:1',
       ];
       const child = spawn('ffmpeg', args, {shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
       let failure, size = 0, diagnostics = 0;

@@ -152,14 +152,25 @@ test('missing MP4 codecs select a genuine WebM codec pair and expose the WebM ex
   }, {mp4: false});
 });
 
-test('a long animation is cut at six seconds with a partial final frame and matching audio length', async () => {
+test('a long animation is cut at nine seconds, the long sticker limit, with a partial final frame and matching audio length', async () => {
+  const visual = await fixture([4000, 4000, 3000]);
+  await environment(async ({exportSoundVideo}, metrics) => {
+    await exportSoundVideo(visual, new TestAudioBuffer({length: 9 * 48000, sampleRate: 48000, numberOfChannels: 1}));
+    assert.deepEqual(metrics.frames.map(({timestamp, duration}) => ({timestamp, duration})), [
+      {timestamp: 0, duration: 4}, {timestamp: 4, duration: 4}, {timestamp: 8, duration: 1},
+    ]);
+    assert.equal(metrics.audio.duration, 9);
+  });
+});
+
+test('a seven-second sticker made in the long format is exported whole', async () => {
   const visual = await fixture([2000, 2000, 3000]);
   await environment(async ({exportSoundVideo}, metrics) => {
-    await exportSoundVideo(visual, new TestAudioBuffer({length: 6 * 48000, sampleRate: 48000, numberOfChannels: 1}));
+    await exportSoundVideo(visual, new TestAudioBuffer({length: 7 * 48000, sampleRate: 48000, numberOfChannels: 1}));
     assert.deepEqual(metrics.frames.map(({timestamp, duration}) => ({timestamp, duration})), [
-      {timestamp: 0, duration: 2}, {timestamp: 2, duration: 2}, {timestamp: 4, duration: 2},
+      {timestamp: 0, duration: 2}, {timestamp: 2, duration: 2}, {timestamp: 4, duration: 3},
     ]);
-    assert.equal(metrics.audio.duration, 6);
+    assert.equal(metrics.audio.duration, 7);
   });
 });
 
@@ -168,7 +179,7 @@ test('cancellation releases the muxer/decoder, then permits another export; inva
   await environment(async ({exportSoundVideo}, metrics) => {
     const audio = new TestAudioBuffer({length: 12000, sampleRate: 48000, numberOfChannels: 1});
     const before = new AbortController();before.abort();await assert.rejects(exportSoundVideo(visual, audio, {signal: before.signal}), {name: 'AbortError'});
-    await assert.rejects(exportSoundVideo(visual, {...audio, duration: 7}), /6 secondes/);assert.equal(metrics.imports, 0);
+    await assert.rejects(exportSoundVideo(visual, {...audio, duration: 9.5}), /9 secondes/);assert.equal(metrics.imports, 0);
     const controller = new AbortController();metrics.frameHook = () => controller.abort();
     await assert.rejects(exportSoundVideo(visual, audio, {signal: controller.signal}), {name: 'AbortError'});
     assert.ok(metrics.cancelled);assert.equal(metrics.bitmaps, 0);

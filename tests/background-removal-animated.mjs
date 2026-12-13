@@ -43,14 +43,18 @@ test('72 source frames are accepted and resampled within 8fps/48 outputs without
   const held = core.planBackgroundAnimation({width: 512, height: 512, frames: [{durationMs: 5899}, {durationMs: 101}]});
   assert.equal(held.samples.length, 2);assert.equal(held.samples.reduce((sum, sample) => sum + sample.durationMs, 0), 6000);
   assert.throws(() => core.planBackgroundAnimation({...animation, width: 1024}), error => error.code === 'invalid-animation');
-  assert.throws(() => core.planBackgroundAnimation({...animation, frames: [{durationMs: 3000}, {durationMs: 3001}]}), error => error.code === 'animation-too-large');
+  // The long format: nine seconds are accepted, with the same number of frames to process.
+  const long = core.planBackgroundAnimation({width: 512, height: 512, frames: Array.from({length: 108}, (_, index) => ({durationMs: index % 3 ? 83 : 84}))});
+  assert.equal(long.durationMs, 9000);assert.ok(long.samples.length <= 48);assert.equal(long.samples.reduce((sum, sample) => sum + sample.durationMs, 0), 9000);
+  assert.equal(long.samples[0].sourceIndex, 0);assert.equal(long.samples.at(-1).sourceIndex, 107);
+  assert.throws(() => core.planBackgroundAnimation({...animation, frames: [{durationMs: 4500}, {durationMs: 4501}]}), error => error.code === 'animation-too-large');
 });
 
 test('invalid animated input is rejected before cache access, model requests or worker creation', async () => {
   let cache = 0, requests = 0, workers = 0;
   await browser({...supports, caches: {open: async () => {cache++;}}, fetch: async () => {requests++;}, Worker: class {constructor() {workers++;}}}, async () => {
     await assert.rejects(removeAnimatedBackground(new Blob(['invalid'], {type: 'image/webp'})), error => error.code === 'invalid-animation');
-    const tooLong = muxWebp([{bytes: still, duration: 3000}, {bytes: still, duration: 3001}]);
+    const tooLong = muxWebp([{bytes: still, duration: 4500}, {bytes: still, duration: 4501}]);
     await assert.rejects(removeAnimatedBackground(tooLong), error => error.code === 'animation-too-large');
   });
   assert.equal(cache, 0);assert.equal(requests, 0);assert.equal(workers, 0);

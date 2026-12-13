@@ -73,6 +73,12 @@ const framingRows:readonly Row[]=[
  ['Glisse pour déplacer · pince pour zoomer et incliner','Drag to move · pinch to zoom and tilt','Arraste para mover · pince para ampliar e inclinar','Arrastra para mover · pellizca para ampliar e inclinar','Zum Verschieben ziehen · mit zwei Fingern zoomen und neigen','拖动以移动 · 双指缩放和倾斜','ドラッグで移動・2本指で拡大縮小と傾き','Перетаскивай · масштабируй и наклоняй двумя пальцами'],
  ['Glisse pour déplacer · molette pour zoomer','Drag to move · scroll to zoom','Arraste para mover · role para ampliar','Arrastra para mover · usa la rueda para ampliar','Zum Verschieben ziehen · zum Zoomen scrollen','拖动以移动 · 滚轮缩放','ドラッグで移動・ホイールで拡大縮小','Перетаскивай · масштабируй колесом мыши'],
 ];
-const allRows=[...rows,...excerptRows,...framingRows];
+const animationRows:readonly Row[]=[
+ ['Durée maximale','Maximum length','Duração máxima','Duración máxima','Maximale Länge','最长时长','最大の長さ','Максимальная длительность'],
+ ['{seconds} s','{seconds} s','{seconds} s','{seconds} s','{seconds} s','{seconds} 秒','{seconds} 秒','{seconds} с'],
+ ['{seconds} s max.','{seconds} s max.','Máx. {seconds} s','Máx. {seconds} s','Max. {seconds} s','最长 {seconds} 秒','最大 {seconds} 秒','Макс. {seconds} с'],
+ ['Plus long, donc un peu moins fluide ou net pour rester sous 500 Ko.','Longer, so slightly less smooth or sharp to stay under 500 KB.','Mais longo, por isso um pouco menos fluido ou nítido para ficar abaixo de 500 KB.','Más largo, así que algo menos fluido o nítido para no superar los 500 KB.','Länger, daher etwas weniger flüssig oder scharf, um unter 500 KB zu bleiben.','时长更长，为保持在 500 KB 以内，流畅度或清晰度会略有降低。','長くなる分、500 KB 以内に収めるため、滑らかさや鮮明さが少し下がります。','Дольше, поэтому чуть менее плавно или чётко, чтобы уложиться в 500 КБ.'],
+];
+const allRows=[...rows,...excerptRows,...framingRows,...animationRows];
 export const studioSources=allRows.map(row=>row[0]);
 export const studioTranslations=Object.fromEntries(SUPPORTED_LOCALES.map((locale,index)=>[locale,Object.fromEntries(allRows.map(row=>[row[0],row[index]]))])) as Record<Locale,Record<string,string>>;

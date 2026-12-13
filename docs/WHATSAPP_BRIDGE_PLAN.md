@@ -90,8 +90,8 @@ Le mix existant contient déjà l’extrait de chaque piste, son placement, son 
 Validation serveur avant admission à l’envoi :
 
 - WebP RIFF valide, dimensions exactes 512 × 512, structure et sous-images bornées ; fixe ≤100 Kio, animé ≤500 Kio.
-- Animation ≤6 secondes, durée brute de chaque frame ≥8 ms, nombre de frames et budget de décodage bornés. Le parseur de lecture remplace une durée nulle par 100 ms : ajouter une validation stricte des valeurs brutes, en respectant le [conteneur WebP](https://developers.google.com/speed/webp/docs/riff_container).
-- WAV PCM16 réellement valide, mono/stéréo, 8–96 kHz, ≤2,4 Mio et ≤6,1 secondes ; durée sonore cohérente avec le WebP au niveau de l’arrondi des échantillons.
+- Animation ≤9 secondes (6 par défaut dans l’atelier, 9 avec le format long), durée brute de chaque frame ≥8 ms, nombre de frames et budget de décodage bornés. Le parseur de lecture remplace une durée nulle par 100 ms : ajouter une validation stricte des valeurs brutes, en respectant le [conteneur WebP](https://developers.google.com/speed/webp/docs/riff_container).
+- WAV PCM16 réellement valide, mono/stéréo, 8–96 kHz, ≤2,4 Mio et ≤9,1 secondes ; durée sonore cohérente avec le WebP au niveau de l’arrondi des échantillons.
 - Corps HTTP ≤4 Mio, manifeste ≤2 Kio, au plus deux fichiers. Ne pas se fier aux MIME, noms ou durées déclarés par le client.
 
 Le bridge convertit le WAV en Ogg/Opus avec un profil fixé après le test Android. Conserver les silences et le timing ; ne pas appliquer de deuxième gain ou décalage. Vérifier le signal décodé après conversion, en tenant compte du préremplissage Opus. [Encodeur FFmpeg Opus](https://ffmpeg.org/ffmpeg-codecs.html#libopus-1).
@@ -177,7 +177,7 @@ Ordre de grandeur : **six à dix jours de développement et de validation**, à 
 ## Sources vérifiées pour le plan
 
 - [Lien de conversation avec texte prérempli — WhatsApp](https://faq.whatsapp.com/5913398998672934).
-- [Exigences officielles des stickers Android](https://github.com/WhatsApp/stickers/blob/main/Android/README.md#sticker-art-and-app-requirements) ; Zapstick conserve sa propre limite de six secondes.
+- [Exigences officielles des stickers Android](https://github.com/WhatsApp/stickers/blob/main/Android/README.md#sticker-art-and-app-requirements) ; Zapstick conserve ses propres limites : six secondes par défaut, neuf avec le format long.
 - [Stickers dans l’API officielle](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/sticker-messages/).
 - [Baileys : versions](https://github.com/WhiskeySockets/Baileys/releases), [schéma étudié](https://github.com/WhiskeySockets/Baileys/blob/v7.0.0-rc14/WAProto/WAProto.proto), [session](https://baileys.wiki/authentication/session-management), [migration et identifiants](https://baileys.wiki/migration/v7).
 - [Prototype sonore : patch figé](https://github.com/DavidRamirez206/whatsapp-sound-sticker-bot/blob/d70e1784f4ad563fcc8d91925f811aad4d097f01/src/sticker-audio-patch.js) et [envoi](https://github.com/DavidRamirez206/whatsapp-sound-sticker-bot/blob/d70e1784f4ad563fcc8d91925f811aad4d097f01/src/whatsapp/send.js).

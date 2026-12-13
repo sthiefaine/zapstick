@@ -25,7 +25,8 @@ export function sequenceAudioRecipes(tracks:readonly [AudioTrack|null,AudioTrack
  return ordered.map((value,index)=>({...recipes[index],duration:value.duration,offset:value.offset+(tracks[index]?.compositionBound?visualStart:0),...(index===1?{afterPrevious:true}:{})})) as [AudioRecipe,AudioRecipe];
 }
 export const MAX_AUDIO_SOURCE_SECONDS = 30;
-const MAX_OUTPUT_SECONDS = 6;
+/** The long sticker limit: no mix is ever longer. Each edit passes its own, shorter or equal, length. */
+const MAX_OUTPUT_SECONDS = 9;
 const unsupported = 'Ce format audio ne peut pas être lu dans ce navigateur.';
 const noAudio = 'Aucun son détecté dans ce média.';
 const tooLong = 'Choisis un son de 30 secondes maximum.';

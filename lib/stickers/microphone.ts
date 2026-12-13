@@ -1,7 +1,8 @@
 import { registerAudioWork } from './audio';
 
 export type MicrophoneState = 'idle' | 'waiting' | 'recording';
-type Callbacks = { onState?: (state: MicrophoneState) => void; onElapsed?: (seconds: number) => void };
+type Callbacks = { onState?: (state: MicrophoneState) => void; onElapsed?: (seconds: number) => void; /** Longest recording, in seconds: six unless the edit allows the long format. */ seconds?: number };
+const DEFAULT_SECONDS = 6, MAX_SECONDS = 9;
 export type MicrophoneSession = { record: (signal?: AbortSignal) => Promise<Blob>; stop: () => void; cancel: () => void };
 const abortError = () => new DOMException('Aborted', 'AbortError');
 function microphoneError(error: unknown): Error {
@@ -13,6 +14,7 @@ function microphoneError(error: unknown): Error {
 
 /** Construction never requests permission. Only an explicit call to record does. */
 export function createMicrophoneSession(callbacks: Callbacks = {}): MicrophoneSession {
+ const limit = Number.isFinite(callbacks.seconds) ? Math.max(1, Math.min(MAX_SECONDS, callbacks.seconds!)) : DEFAULT_SECONDS;
  let active: { stop: () => void; cancel: () => void } | undefined;
  return {
   record(signal) {
@@ -51,7 +53,7 @@ export function createMicrophoneSession(callbacks: Callbacks = {}): MicrophoneSe
      if (settled || stopping) return;
      if (!recorder || began === null || recorder.state === 'inactive') { cancel(); return; }
      stopping = true; clearTimeout(deadline); clearInterval(elapsedTimer);
-     elapsed(Math.min(6, (performance.now() - began) / 1000));
+     elapsed(Math.min(limit, (performance.now() - began) / 1000));
      if (settled) return;
      try { recorder.stop(); } catch { finish(microphoneError(undefined)); return; }
      // Stop capture immediately, while retaining the recorder's final data/stop handlers.
@@ -85,8 +87,8 @@ export function createMicrophoneSession(callbacks: Callbacks = {}): MicrophoneSe
       recorder.onstart = () => {
        if (settled || stopping || began !== null) return;
        clearTimeout(deadline); began = performance.now();
-       deadline = setTimeout(stop, 6000);
-       elapsedTimer = setInterval(() => { const seconds = (performance.now() - began!) / 1000; elapsed(Math.min(6, seconds)); if (seconds >= 6) stop(); }, 100);
+       deadline = setTimeout(stop, limit * 1000);
+       elapsedTimer = setInterval(() => { const seconds = (performance.now() - began!) / 1000; elapsed(Math.min(limit, seconds)); if (seconds >= limit) stop(); }, 100);
        state('recording');
       };
       // Starting the encoder is asynchronous; permission time is not recording time.

@@ -4,13 +4,14 @@ import { ClipboardPaste, ArrowRight, Check, Download, LoaderCircle, Plus, Type, 
 import { defaults, loadImage, type EditOptions } from '@/lib/stickers/convert';
 import type { Sticker, Pack } from '@/lib/stickers/types';
 import { resolveImport, downloadRemote, type RemoteMedia } from '@/lib/stickers/import';
-import { download } from '@/lib/stickers/store';
+import { MAX_SAVED_AUDIO_BYTES, download } from '@/lib/stickers/store';
 import {createClipboardReadSession} from '@/lib/stickers/clipboard';
 import {inferMediaKind} from '@/lib/stickers/media-kind';
 import { useMediaUrl } from './media';
 import { usePreferences } from '@/components/preferences-provider';
 import { AnimationTimeline, GifAnimationCanvas } from './animation-timeline';
-import { normalizeTrim, type TrimSelection } from '@/lib/stickers/timeline';
+import { ANIMATION_LIMITS, DEFAULT_ANIMATION_SECONDS, LONG_ANIMATION_SECONDS, MAX_ANIMATION_SECONDS, animationLimit, limitFor, normalizeTrim, type AnimationLimit, type TrimSelection } from '@/lib/stickers/timeline';
+import { createPlayhead } from '@/lib/stickers/playhead';
 import type { AnimationPreview } from '@/lib/stickers/animation-preview';
 import {TextStyleControls} from './text-style-controls';
 import {OverlayStage} from './overlay-stage';
@@ -58,7 +59,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const [link, setLink] = useState(''), [remote, setRemote] = useState<RemoteMedia[]>([]), [remoteSource, setRemoteSource] = useState('');
     const [o, setOptions] = useState<EditOptions>({ ...defaults }), [tool, setTool] = useState<Tool>(null), [name, setName] = useState(''), [packId, setPackId] = useState('');
     const [loading, setLoading] = useState(''), [error, setError] = useState(''), [progress, setProgress] = useState(-1), [duration, setDuration] = useState(0), [playing, setPlaying] = useState(!reduceMotion), [result, setResult] = useState<Sticker | null>(null), [dragging, setDragging] = useState(false), [staticFrame, setStaticFrame] = useState('');
-    const [animationPreview, setAnimationPreview] = useState<AnimationPreview | null>(null), [timelineLoading, setTimelineLoading] = useState(false), [playhead, setPlayhead] = useState(0), [seekRequest, setSeekRequest] = useState({ time: 0, revision: 0 });
+    const [animationPreview, setAnimationPreview] = useState<AnimationPreview | null>(null), [timelineLoading, setTimelineLoading] = useState(false), [playhead] = useState(() => createPlayhead()), [seekRequest, setSeekRequest] = useState({ time: 0, revision: 0 });
     const [overlaySelection,setOverlaySelection]=useState<OverlaySelection>(null),[backgroundBusy,setBackgroundBusy]=useState(false),[gifBusy,setGifBusy]=useState(false),[soundExportBusy,setSoundExportBusy]=useState(false),[backgroundOriginal,setBackgroundOriginal]=useState<BackgroundOriginal|null>(null);
     const [clipboardWaiting,setClipboardWaiting]=useState(false),[clipboardSession]=useState(createClipboardReadSession);
     const [audioOrigin,setAudioOrigin]=useState(0),[previewExpanded,setPreviewExpanded]=useState(false),[keyboardOpen,setKeyboardOpen]=useState(false);
@@ -72,11 +73,12 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const canAnimate = !!draft && (draft.mime === 'image/gif' || draft.mime.startsWith('video/') || draft.mime==='image/webp'&&draft.kind==='animated');
     const isStillSource=!canAnimate||animationPreview?.still===true||animationPreview?.frameCount===1;
     const soundStart=isStillSource?0:audioOrigin+o.start,previewStart=isStillSource?0:o.start;
-    const soundWindow=isStillSource?6:o.duration;
-    const sound=useSoundEditor(draft,active,()=>setPlaying(false),setError,soundStart,soundWindow);
+    const limit=animationLimit(o.limit);
+    const soundWindow=isStillSource?limit:o.duration;
+    const sound=useSoundEditor(draft,active,()=>setPlaying(false),setError,soundStart,soundWindow,limit);
     const soundRecipes=useMemo(()=>resolveAudioRecipes(sound.tracks,sound.recipes,soundStart,soundWindow),[sound.recipes,sound.tracks,soundStart,soundWindow]);
     const soundLayers=useMemo<AudioLayer[]>(()=>sound.tracks.flatMap((track,index)=>track?[{track,recipe:soundRecipes[index]}]:[]),[sound.tracks,soundRecipes]);
-    const outputDuration=!isStillSource?o.duration:soundLayers.length?Math.max(.1,...soundLayers.map(({track,recipe})=>{const window=planTrackAudioWindow(track,recipe,6);return(window.targetStart+window.count)/track.buffer.sampleRate;})):o.duration;
+    const outputDuration=!isStillSource?o.duration:soundLayers.length?Math.max(.1,...soundLayers.map(({track,recipe})=>{const window=planTrackAudioWindow(track,recipe,limit);return(window.targetStart+window.count)/track.buffer.sampleRate;})):o.duration;
     const isAnimated = o.animated, kind = isAnimated ? 'animated' : 'static';
     const soundTransport=useSoundTransport({layers:isAnimated?soundLayers:EMPTY_SOUND_LAYERS,length:outputDuration,start:previewStart,playing:playing&&!result&&sound.excerptsReady,active,seek:seekRequest,onError:setError});
     const previousSoundTracks=useRef(sound.tracks),classifiedStillDraft=useRef<string|null>(null);
@@ -88,7 +90,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const matchingPacks = packs.filter(p => p.kind === kind);
     useEffect(() => { if(!active)cancelClipboard(); }, [active]);
     useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++;clipboardAbort.current?.abort();clipboardAbort.current=null; }; }, []);
-    useEffect(() => { cancelClipboard();generation.current++;setOptions({ ...defaults,duration:draft?.sound?.duration??defaults.duration, animated: draft?.kind === 'animated' }); setName(draft?.name ?? ''); setPackId(''); setTool(draft?'crop':null);setPreviewExpanded(false); setResult(null); setError(''); setDuration(0); setPlaying(!reduceMotion&&!draft?.sound); setOverlaySelection(null); setBackgroundOriginal(null);setAudioOrigin(0); setPlayhead(0); setSeekRequest({ time: 0, revision: 0 }); }, [draft?.id]);
+    useEffect(() => { cancelClipboard();generation.current++;setOptions({ ...defaults,duration:draft?.sound?.duration??defaults.duration,limit:limitFor(draft?.sound?.duration), animated: draft?.kind === 'animated' }); setName(draft?.name ?? ''); setPackId(''); setTool(draft?'crop':null);setPreviewExpanded(false); setResult(null); setError(''); setDuration(0); setPlaying(!reduceMotion&&!draft?.sound); setOverlaySelection(null); setBackgroundOriginal(null);setAudioOrigin(0); playhead.set(0); setSeekRequest({ time: 0, revision: 0 }); }, [draft?.id]);
     useEffect(() => {
         const controller = new AbortController(); let preview: AnimationPreview | undefined;
         setAnimationPreview(null); setTimelineLoading(false);
@@ -99,7 +101,11 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
             if (controller.signal.aborted) { value.dispose(); return; }
             setAnimationPreview(value); setDuration(value.duration);
             if(value.still||value.frameCount===1){const first=classifiedStillDraft.current!==draft.id;classifiedStillDraft.current=draft.id;setOptions(current=>({...current,start:0,...(first?{duration:draft.sound?.duration??defaults.duration,animated:!!draft.sound||!!draft.soundLayers?.length}:{})}));if(first)setPlaying(false);}
-            else setOptions(current => current.animated ? ({ ...current, ...normalizeTrim(value.duration, current.start, current.duration) }) : ({...current,start:Math.min(Math.max(0,current.start),Math.max(0,value.duration-.001))}));
+            else{
+                // A sticker saved in the long format opens whole, not cut back to six seconds.
+                const long=draft.mime==='image/webp'&&value.duration<=LONG_ANIMATION_SECONDS+.1&&limitFor(value.duration)===LONG_ANIMATION_SECONDS;
+                setOptions(current => current.animated ? ({ ...current, ...(long?{limit:LONG_ANIMATION_SECONDS}:{}), ...normalizeTrim(value.duration, current.start, long?value.duration:current.duration, long?LONG_ANIMATION_SECONDS:animationLimit(current.limit)) }) : ({...current,start:Math.min(Math.max(0,current.start),Math.max(0,value.duration-.001))}));
+            }
         }).catch(reason => { if (!controller.signal.aborted) setError(message(reason)); }).finally(() => { if (!controller.signal.aborted) setTimelineLoading(false); });
         return () => { controller.abort(); preview?.dispose(); };
     }, [draft?.id, draft?.blob, canAnimate]);
@@ -114,7 +120,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     useEffect(()=>{
         if(!soundLayers.length||!playing||!isAnimated||!active||result)return;
         let frame=0,last=0;
-        const sync=(now:number)=>{const time=soundTransport.clock();if(time!==null){const v=video.current;if(v&&!v.seeking&&Math.abs(v.currentTime-time)>.09)v.currentTime=time;if(now-last>60){setPlayhead(time);last=now;}}frame=requestAnimationFrame(sync);};
+        const sync=(now:number)=>{const time=soundTransport.clock();if(time!==null){const v=video.current;if(v&&!v.seeking&&Math.abs(v.currentTime-time)>.09)v.currentTime=time;if(now-last>60){playhead.set(time);last=now;}}frame=requestAnimationFrame(sync);};
         frame=requestAnimationFrame(sync);return()=>cancelAnimationFrame(frame);
     },[soundLayers,playing,isAnimated,active,result,soundTransport.clock]);
     useEffect(() => { const v = video.current; if (!v)
@@ -135,21 +141,26 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     }
     function seekPreview(time: number) {
         const value = Math.max(0, Math.min(Math.max(0, duration - .001), time));
-        setPlaying(false); setPlayhead(value); setSeekRequest(current => ({ time: value, revision: current.revision + 1 }));
+        setPlaying(false); playhead.set(value); setSeekRequest(current => ({ time: value, revision: current.revision + 1 }));
         // Never interrupt an in-flight video seek with every pointer event.
         // Its completion will pick up the latest requested frame.
         pendingVideoSeek.current=value;flushPreviewSeek();
+    }
+    /** Six seconds unless asked otherwise. The long format stretches the selection as far as the source allows; going back keeps its beginning. */
+    function chooseLimit(seconds: AnimationLimit) {
+        if (seconds === limit) return;
+        setOptions(current => ({ ...current, limit: seconds, ...(!isStillSource && duration ? normalizeTrim(duration, current.start, seconds > animationLimit(current.limit) ? seconds : current.duration, seconds) : {}) }));
     }
     function changeSelection(selection: TrimSelection, time: number) { setOptions(current => current.start===selection.start&&current.duration===selection.duration?current:({ ...current, ...selection })); seekPreview(time); }
     async function togglePlayback() {
         pendingVideoSeek.current=null;
         if(!isAnimated&&soundLayers.length){setOptions(current=>({...current,animated:true}));setPackId('');}
         if (playing&&isAnimated) {
-            const time = soundTransport.clock() ?? video.current?.currentTime ?? playhead;
+            const time = soundTransport.clock() ?? video.current?.currentTime ?? playhead.get();
             setSeekRequest(current => ({ time, revision: current.revision + 1 })); setPlaying(false);
         } else {
             if(soundLayers.length&&!await soundTransport.unlock())return;
-            const time = playhead >= previewStart && playhead < previewStart + outputDuration ? playhead : previewStart;
+            const now = playhead.get(), time = now >= previewStart && now < previewStart + outputDuration ? now : previewStart;
             if (video.current) video.current.currentTime = time;
             setSeekRequest(current => ({ time, revision: current.revision + 1 })); setPlaying(true);
         }
@@ -261,7 +272,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
             if(converted.animated&&soundLayers.length){
                 const {createAnimationPreview}=await import('@/lib/stickers/animation-preview');
                 const preview=await createAnimationPreview(converted.blob,new AbortController().signal,{thumbnails:false});
-                try{const {renderAudio,renderAudioMix,encodeWav}=await import('@/lib/stickers/audio');const buffer=renderAudioMix(soundLayers,preview.duration);savedSound={blob:encodeWav(buffer),duration:buffer.duration,name:soundLayers.map(layer=>layer.track.name).join(' + ').slice(0,120)};savedLayers=soundLayers.map(layer=>{const start=Math.max(0,layer.recipe.start),length=Math.max(1/layer.track.buffer.sampleRate,Math.min(6,layer.recipe.duration??preview.duration,Math.max(0,audioSourceDuration(layer.track)-start)));const audio=renderAudio(layer.track,{start,offset:0,volume:1,duration:length},length);return{blob:encodeWav(audio),duration:audio.duration,name:layer.track.name,volume:layer.recipe.volume,offset:Math.max(-6,Math.min(6,layer.recipe.offset))};});}finally{preview.dispose();}
+                try{const {renderAudio,renderAudioMix,encodeWav}=await import('@/lib/stickers/audio');const buffer=renderAudioMix(soundLayers,preview.duration);savedSound={blob:encodeWav(buffer),duration:buffer.duration,name:soundLayers.map(layer=>layer.track.name).join(' + ').slice(0,120)};savedLayers=soundLayers.map(layer=>{const start=Math.max(0,layer.recipe.start),source=layer.track.buffer,room=(MAX_SAVED_AUDIO_BYTES-44)/(source.sampleRate*source.numberOfChannels*2),length=Math.max(1/source.sampleRate,Math.min(limit,room,layer.recipe.duration??preview.duration,Math.max(0,audioSourceDuration(layer.track)-start)));const audio=renderAudio(layer.track,{start,offset:0,volume:1,duration:length},length);return{blob:encodeWav(audio),duration:audio.duration,name:layer.track.name,volume:layer.recipe.volume,offset:Math.max(-MAX_ANIMATION_SECONDS,Math.min(MAX_ANIMATION_SECONDS,layer.recipe.offset))};});}finally{preview.dispose();}
             }
             if(!alive.current)return;
             const sticker: Sticker = { id: crypto.randomUUID(), name: name.trim() || t("Mon sticker"), packId, kind: converted.animated ? 'animated' : 'static', mime: 'image/webp', blob: converted.blob, favorite: false, createdAt: Date.now(), isSticker: true, sourceUrl: draft.sourceUrl,...(savedSound?{sound:savedSound,soundLayers:savedLayers}:{}) };
@@ -296,7 +307,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
         if(!draft?.blob)throw new Error('Le média est introuvable.');
         if(!canAnimate)return draft.blob;
         const {convert}=await import('@/lib/stickers/convert');
-        const converted=await convert(draft.blob,{...defaults,animated:isAnimated,start:o.start,duration:o.duration},percent=>{if(signal.aborted)throw new DOMException('Aborted','AbortError');onProgress(percent);},signal);
+        const converted=await convert(draft.blob,{...defaults,animated:isAnimated,start:o.start,duration:o.duration,limit},percent=>{if(signal.aborted)throw new DOMException('Aborted','AbortError');onProgress(percent);},signal);
         if(signal.aborted)throw new DOMException('Aborted','AbortError');
         return converted.blob;
     }
@@ -304,13 +315,13 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
         if(!draft?.blob)return;
         if(!backgroundOriginal)setBackgroundOriginal({blob:draft.blob,mime:draft.mime,kind:draft.kind,isSticker:draft.isSticker,start:o.start,duration:o.duration,animated:o.animated,audioOrigin});
         onDraft({...draft,blob,mime:blob.type,kind:!isStillSource&&isAnimated?'animated':'static',isSticker:false});
-        if(canAnimate){setAudioOrigin(value=>value+o.start);setOptions(current=>({...current,start:0}));setPlayhead(0);setSeekRequest(current=>({time:0,revision:current.revision+1}));}
+        if(canAnimate){setAudioOrigin(value=>value+o.start);setOptions(current=>({...current,start:0}));playhead.set(0);setSeekRequest(current=>({time:0,revision:current.revision+1}));}
     }
     function restoreBackground(){
         if(!draft||!backgroundOriginal)return;
         const original=backgroundOriginal;
         onDraft({...draft,blob:original.blob,mime:original.mime,kind:original.kind,isSticker:original.isSticker});
-        setAudioOrigin(original.audioOrigin);setOptions(current=>({...current,start:original.start,duration:original.duration,animated:original.animated}));setPlayhead(original.start);setSeekRequest(current=>({time:original.start,revision:current.revision+1}));setBackgroundOriginal(null);
+        setAudioOrigin(original.audioOrigin);setOptions(current=>({...current,start:original.start,duration:original.duration,animated:original.animated}));playhead.set(original.start);setSeekRequest(current=>({time:original.start,revision:current.revision+1}));setBackgroundOriginal(null);
     }
     return <section className={`studio screen ${draft ? 'has-media' : ''} ${draft&&!result?'studio-editing':''} ${framingMode?'framing':''} ${previewExpanded&&!framingMode?'preview-expanded':''} ${keyboardOpen&&!framingMode?'keyboard-open':''} ${result ? 'studio-complete' : ''} ${tool ? 'has-active-tool' : ''}`} aria-label={t("Créer un sticker")} hidden={!active}>
   <div className="studio-preview-dock">
@@ -327,8 +338,8 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
      {draft.mime.startsWith('video/') ? <video ref={video} className="stage-media" src={src} aria-label={draft.name} muted playsInline autoPlay={active && playing && isAnimated} preload="auto" onLoadedMetadata={e => { const d = e.currentTarget.duration; if (!Number.isFinite(d) || d <= 0) {
             setError(t("Cette vidéo ne peut pas être lue."));
             return;
-        } setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
-            e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)setPlayhead(e.currentTarget.currentTime); }} onSeeked={flushPreviewSeek} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => setError(t("Vidéo illisible dans ce navigateur."))}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={setPlayhead} onError={reason => setError(message(reason))} label={draft.name}/> : <img className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} onError={() => setError(t("Cette image ne peut pas être lue."))}/>}
+        } setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration, animationLimit(p.limit)) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
+            e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)playhead.set(e.currentTarget.currentTime); }} onSeeked={flushPreviewSeek} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => setError(t("Vidéo illisible dans ce navigateur."))}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={playhead.set} onError={reason => setError(message(reason))} label={draft.name}/> : <img className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} onError={() => setError(t("Cette image ne peut pas être lue."))}/>}
      <div className="studio-overlays"><OverlayStage {...overlayControls} interactive={!framingMode} onSelect={id=>{setOverlaySelection(id);if(id)setTool(id==='text'?'text':'emoji');}}/></div>
      {framingMode ? <FrameGuides frame={frame} guides={framing.guides} active={framing.active} hint={!framing.touched}/> : null}
     </> : <><MediaImportCard onChoose={() => file.current?.click()} disabled={disabled} dragActive={dragging}/><HomeMemes disabled={disabled||!active}/></>}
@@ -354,8 +365,8 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     {tool === 'crop' ? <FramingControls frame={frame} update={framing.update} announced={framing.announced} disabled={!framingReady}/> : null}
     {tool==='text'||tool==='emoji'?<TextStyleControls {...overlayControls} mode={tool==='emoji'?'emoji':'text'} onChangeText={value=>update('text',value)}/>:null}
     {tool === 'background' ? <>{draft.blob?<><BackgroundRemovalControl blob={draft.blob} animated={!isStillSource&&isAnimated} prepareSource={!isStillSource?prepareBackgroundSource:undefined} disabled={progress>=0||timelineLoading} onResult={removedBackground} onBusyChange={backgroundWorking}/>{backgroundOriginal?<button className="button light background-restore" disabled={backgroundBusy} onClick={restoreBackground}>{t('Rétablir le fond')}</button>:null}</>:null}<div className="swatches">{['transparent', '#ffffff', '#bfe8b0', '#e7f0df', '#f6c1a3', '#25252b'].map(color => <button key={color} className={`${color === 'transparent' ? 'checker' : ''} ${o.background === color ? 'chosen' : ''}`} style={{ backgroundColor: color === 'transparent' ? undefined : color, color: color === '#25252b' ? '#fff' : '#222' }} aria-label={color === 'transparent' ? t("Fond transparent") : t('Fond {color}', { color })} aria-pressed={o.background === color} onClick={() => update('background', color)}>{o.background === color ? <Check size={18}/> : null}</button>)}</div><ColorWheel value={o.background} onChange={color=>update('background',color)} disabled={backgroundBusy||progress>=0}/></> : null}
-    {tool === 'animation' ? <><div className="segmented"><button className={o.animated ? 'selected' : ''} aria-pressed={o.animated} onClick={() => { setOptions(current => ({ ...current, animated: true, ...(!isStillSource&&duration ? normalizeTrim(duration, current.start, current.duration) : {}) })); setPackId(''); }}>{t("Animé")}</button><button className={!o.animated ? 'selected' : ''} aria-pressed={!o.animated} onClick={() => { setOptions(current => ({ ...current, animated: false, start: isStillSource?0:playhead })); setPackId(''); seekPreview(isStillSource?0:playhead); }}>{t("Image fixe")}</button></div>{o.animated&&!isStillSource ? <AnimationTimeline compact duration={duration} selection={{ start: o.start, duration: o.duration }} thumbnails={animationPreview?.thumbnails ?? []} currentTime={playhead} playing={playing && isAnimated} disabled={progress >= 0} loading={timelineLoading} onChange={changeSelection} onInteractionChange={setTimelineEditing} onSeek={seekPreview} onTogglePlay={togglePlayback}/> : null}</> : null}
-    {tool==='sound'?<SoundControls editor={sound} recipes={soundRecipes} length={outputDuration} maximumLength={isStillSource?6:undefined} currentTime={playhead-previewStart} playing={playing&&isAnimated} onTogglePlay={togglePlayback} onPause={()=>setPlaying(false)} onError={setError} disabled={!active||progress>=0||backgroundBusy||gifBusy||soundExportBusy}/>:null}
+    {tool === 'animation' ? <><div className="segmented"><button className={o.animated ? 'selected' : ''} aria-pressed={o.animated} onClick={() => { setOptions(current => ({ ...current, animated: true, ...(!isStillSource&&duration ? normalizeTrim(duration, current.start, current.duration, animationLimit(current.limit)) : {}) })); setPackId(''); }}>{t("Animé")}</button><button className={!o.animated ? 'selected' : ''} aria-pressed={!o.animated} onClick={() => { const time = isStillSource ? 0 : playhead.get(); setOptions(current => ({ ...current, animated: false, start: time })); setPackId(''); seekPreview(time); }}>{t("Image fixe")}</button></div>{o.animated&&(isStillSource||duration>DEFAULT_ANIMATION_SECONDS) ? <div className="animation-limit"><div className="animation-limit-row" role="group" aria-label={t('Durée maximale')}><span>{t('Durée maximale')}</span><div className="segmented">{ANIMATION_LIMITS.map(seconds => <button key={seconds} type="button" className={limit === seconds ? 'selected' : ''} aria-pressed={limit === seconds} disabled={progress >= 0} onClick={() => chooseLimit(seconds)}>{t('{seconds} s', { seconds })}</button>)}</div></div>{limit===LONG_ANIMATION_SECONDS ? <p className="animation-limit-hint">{t('Plus long, donc un peu moins fluide ou net pour rester sous 500 Ko.')}</p> : null}</div> : null}{o.animated&&!isStillSource ? <AnimationTimeline compact duration={duration} selection={{ start: o.start, duration: o.duration }} thumbnails={animationPreview?.thumbnails ?? []} limit={limit} playhead={playhead} playing={playing && isAnimated} disabled={progress >= 0} loading={timelineLoading} onChange={changeSelection} onInteractionChange={setTimelineEditing} onSeek={seekPreview} onTogglePlay={togglePlayback}/> : null}</> : null}
+    {tool==='sound'?<SoundControls editor={sound} recipes={soundRecipes} length={outputDuration} maximumLength={isStillSource?limit:undefined} recordingLimit={limit} playhead={playhead} origin={previewStart} playing={playing&&isAnimated} onTogglePlay={togglePlayback} onPause={()=>setPlaying(false)} onError={setError} disabled={!active||progress>=0||backgroundBusy||gifBusy||soundExportBusy}/>:null}
     {tool === 'organize' ? <><input className="field" aria-label={t("Nom du sticker")} maxLength={120} value={name} placeholder={t("Nom du sticker")} onChange={e => setName(e.target.value)}/><select className="field" aria-label={t("Pack du nouveau sticker")} value={packId} onChange={e => setPackId(e.target.value)}><option value="">{t("Sans pack")}</option>{matchingPacks.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet-button" disabled={disabled} onClick={() => { if (draft.blob) {
             onSave({ ...draft, id: crypto.randomUUID(), name: name.trim() || draft.name, packId: '', createdAt: Date.now() });
             onError(t("Original ajouté à la collection."));

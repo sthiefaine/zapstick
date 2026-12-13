@@ -32,13 +32,15 @@ class RasterCanvas{
   clearRect(x,y,width,height){for(let j=Math.max(0,y);j<Math.min(canvas.height,y+height);j++)for(let i=Math.max(0,x);i<Math.min(canvas.width,x+width);i++)canvas.data.fill(0,(j*canvas.width+i)*4,(j*canvas.width+i)*4+4);},
   fillRect(x,y,width,height){const values=this.fillStyle.startsWith('#')?[parseInt(this.fillStyle.slice(1,3),16),parseInt(this.fillStyle.slice(3,5),16),parseInt(this.fillStyle.slice(5,7),16),255]:this.fillStyle.match(/[\d.]+/g).map(Number).map((value,index)=>index===3?Math.round(value*255):value);for(let j=y;j<y+height;j++)for(let i=x;i<x+width;i++)canvas.data.set(values,(j*canvas.width+i)*4);},
   drawImage(source,x,y,width=source.width,height=source.height){for(let j=0;j<height;j++)for(let i=0;i<width;i++){const toX=Math.floor(matrix[0]*(x+i)+matrix[2]*(y+j)+matrix[4]),toY=Math.floor(matrix[1]*(x+i)+matrix[3]*(y+j)+matrix[5]);if(toX<0||toY<0||toX>=canvas.width||toY>=canvas.height)continue;const from=(Math.floor(j*source.height/height)*source.width+Math.floor(i*source.width/width))*4,to=(toY*canvas.width+toX)*4,alpha=source.data[from+3]/255,old=canvas.data[to+3]/255,blended=alpha+old*(1-alpha);for(let c=0;c<3;c++)canvas.data[to+c]=blended?Math.round((source.data[from+c]*alpha+canvas.data[to+c]*old*(1-alpha))/blended):0;canvas.data[to+3]=Math.round(blended*255);}},
-  getImageData(){return{data:canvas.data.slice()};},
+  getImageData(x=0,y=0,width=canvas.width,height=canvas.height){const data=new Uint8ClampedArray(width*height*4);for(let j=0;j<height;j++)data.set(canvas.data.subarray(((y+j)*canvas.width+x)*4,((y+j)*canvas.width+x+width)*4),j*width*4);return{data,width,height};},
+  putImageData(image,x=0,y=0){for(let j=0;j<image.height;j++)canvas.data.set(image.data.subarray(j*image.width*4,(j+1)*image.width*4),((y+j)*canvas.width+x)*4);},
  };}
  toDataURL(){return'data:image/webp;base64,'+Buffer.from(this.data).toString('base64');}
  toBlob(callback,mime,quality){sharp(Buffer.from(this.data),{raw:{width:this.width,height:this.height,channels:4}}).webp({quality:Math.max(1,Math.round(quality*100)),effort:0}).toBuffer().then(bytes=>callback(new Blob([bytes],{type:mime})));}
 }
 function browserRaster(){
- const originals={document:globalThis.document,OffscreenCanvas:globalThis.OffscreenCanvas,createImageBitmap:globalThis.createImageBitmap},surfaces=[];let live=0,maxLive=0;
+ const originals={document:globalThis.document,OffscreenCanvas:globalThis.OffscreenCanvas,createImageBitmap:globalThis.createImageBitmap,ImageData:globalThis.ImageData},surfaces=[];let live=0,maxLive=0;
+ globalThis.ImageData=class{constructor(data,width,height){this.data=data;this.width=width;this.height=height;}};
  globalThis.document={createElement(type){assert.equal(type,'canvas');return new RasterCanvas();}};
  globalThis.OffscreenCanvas=class extends RasterCanvas{constructor(width,height){super(width,height);surfaces.push(this);}};
  globalThis.createImageBitmap=async blob=>{const{data,info}=await sharp(Buffer.from(await blob.arrayBuffer())).ensureAlpha().raw().toBuffer({resolveWithObject:true});live++;maxLive=Math.max(maxLive,live);return{width:info.width,height:info.height,data,close(){live--;}};};
@@ -66,8 +68,26 @@ test('WebP conversion trims the selected moments, preserves transparency and fin
   assert.equal(fixed.animated,false);assert.ok(fixed.blob.size<=100*1024);assert.equal(info.width,512);assert.equal(pixel(data,512,400,40)[3],0);assert.ok(pixel(data,512,40,400)[1]>180);assert.equal(env.live,0);assert.ok(env.surfaces.every(surface=>surface.width===0));
  }finally{env.restore();}
 });
-test('animated WebP export still caps a long selection at six seconds',async()=>{
- const env=browserRaster();try{const result=await convert(await fixture(3000),{...defaults,duration:50},()=>{}),animation=parseWebpAnimation(new Uint8Array(await result.blob.arrayBuffer()));assert.ok(result.blob.size<=500*1024);assert.equal(animation.frames.reduce((sum,frame)=>sum+frame.durationMs,0),6000);assert.ok(animation.frames.length<=72);}finally{env.restore();}
+test('animated WebP export caps a long selection at six seconds, or nine when the long format is asked for',async()=>{
+ const env=browserRaster();try{
+  const total=async options=>{const result=await convert(await fixture(3000),{...defaults,duration:50,...options},()=>{}),animation=parseWebpAnimation(new Uint8Array(await result.blob.arrayBuffer()));assert.ok(result.blob.size<=500*1024);assert.ok(animation.frames.length>=2&&animation.frames.length<=108);return animation.frames.reduce((sum,frame)=>sum+frame.durationMs,0);};
+  assert.equal(await total({}),6000);assert.equal(await total({limit:9}),9000);
+  // Nothing but the two known limits is honoured.
+  assert.equal(await total({limit:30}),6000);assert.equal(await total({limit:7.5}),6000);
+ }finally{env.restore();}
+});
+test('only what changed between two frames is encoded, and the animation still decodes to the same pictures',async()=>{
+ const env=browserRaster();try{
+  // Three 3 s frames: red top-left, then a blue square top-right, then green bottom-left. Each change is a corner of the picture.
+  const result=await convert(await fixture(3000),{...defaults,duration:6},()=>{}),bytes=new Uint8Array(await result.blob.arrayBuffer()),animation=parseWebpAnimation(bytes);
+  // 72 samples of two distinct pictures: the repeats only lengthen a frame.
+  assert.equal(animation.frames.length,2);assert.deepEqual(animation.frames.map(frame=>frame.durationMs),[3000,3000]);
+  assert.deepEqual([animation.frames[0].x,animation.frames[0].y,animation.frames[0].width,animation.frames[0].height],[0,0,512,512]);
+  const change=animation.frames[1];assert.ok(change.width<512||change.height<512,'the second frame carries a rectangle, not the whole picture');assert.equal(change.x%2,0);assert.equal(change.y%2,0);
+  const decoded=[];for await(const frame of decodeWebpFrames(bytes,animation))decoded.push(frame.canvas.data.slice());
+  assert.ok(pixel(decoded[0],512,100,100)[0]>180);assert.equal(pixel(decoded[0],512,400,100)[3],0);
+  assert.ok(pixel(decoded[1],512,100,100)[0]>180,'what did not change is still shown');assert.ok(pixel(decoded[1],512,400,100)[2]>180);assert.ok(Math.abs(pixel(decoded[1],512,400,100)[3]-128)<=1);
+ }finally{env.restore();}
 });
 test('cancel during a pending WebP bitmap closes the bitmap and releases all decoder canvases',async()=>{
  const env=browserRaster();try{

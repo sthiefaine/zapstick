@@ -10,6 +10,8 @@ export type AnimationPreview = {
  thumbnails: string[];
  loopCount?: number;
  drawAt?: (canvas: HTMLCanvasElement, time: number) => Promise<void>;
+ /** Index of the frame shown at `time`, so playback redraws only when the picture changes. */
+ frameAt?: (time: number) => number;
  dispose: () => void;
 };
 const abortError = () => new DOMException('Aborted', 'AbortError');
@@ -56,6 +58,32 @@ async function videoPreview(blob: Blob, signal: AbortSignal): Promise<AnimationP
  } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); canvas.width = canvas.height = 0; }
 }
 
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const rgba = (r: number, g: number, b: number) => (LITTLE_ENDIAN ? 0xff000000 | b << 16 | g << 8 | r : r << 24 | g << 16 | b << 8 | 0xff) >>> 0;
+/** One 32-bit word per palette entry: a frame is then painted with a single lookup per pixel. */
+function paletteWords(table: readonly (readonly number[])[], cache: WeakMap<object, Uint32Array>) {
+ let words = cache.get(table);
+ if (!words) {
+  words = new Uint32Array(256).fill(rgba(0, 0, 0));
+  for (let i = 0; i < table.length && i < 256; i++) words[i] = rgba(table[i][0], table[i][1], table[i][2]);
+  cache.set(table, words);
+ }
+ return words;
+}
+/** The browser's own GIF decoder works off the main thread; absent or unsure, the JavaScript decoder takes over. */
+async function nativeGifDecoder(buffer: ArrayBuffer, frameCount: number): Promise<ImageDecoder | null> {
+ let decoder: ImageDecoder | undefined;
+ try {
+  if (typeof ImageDecoder === 'undefined' || !await ImageDecoder.isTypeSupported('image/gif')) return null;
+  decoder = new ImageDecoder({ data: buffer, type: 'image/gif', preferAnimation: true });
+  // The frame count is final only once the whole file has been read.
+  await decoder.completed; await decoder.tracks.ready;
+  if (decoder.tracks.selectedTrack?.frameCount === frameCount) return decoder;
+ } catch { /* The JavaScript decoder reads what the browser refused. */ }
+ try { decoder?.close(); } catch { /* Already closed. */ }
+ return null;
+}
+
 async function gifPreview(blob: Blob, signal: AbortSignal, withThumbnails = true): Promise<AnimationPreview> {
  const { parseGIF, decompressFrame } = await import('gifuct-js');
  const buffer = await withSignal(blob.arrayBuffer(), signal);
@@ -77,26 +105,48 @@ async function gifPreview(blob: Blob, signal: AbortSignal, withThumbnails = true
  const { ends, duration } = gifFrameTimings(frames.map(frame => (frame.gce?.delay || 10) * 10));
  const surface = document.createElement('canvas'), patch = document.createElement('canvas'), thumb = document.createElement('canvas');
  surface.width = width; surface.height = height; resize(thumb, width, height, 120);
- const ctx = surface.getContext('2d')!, thumbnailContext = thumb.getContext('2d')!;
- let rendered = -1, previous: Pick<ParsedFrame, 'dims' | 'disposalType'> | undefined, snapshot: ImageData | undefined, disposed = false;
+ const ctx = surface.getContext('2d')!, patchContext = patch.getContext('2d')!, thumbnailContext = thumb.getContext('2d')!;
+ const palettes = new WeakMap<object, Uint32Array>();
+ let rendered = -1, previous: Pick<ParsedFrame, 'dims' | 'disposalType'> | undefined, snapshot: ImageData | undefined, pixels: ImageData | undefined, disposed = false;
  let queue: Promise<void> = Promise.resolve(), request = 0;
+ let native = await withSignal(nativeGifDecoder(buffer, frames.length), signal).catch(error => { if (signal.aborted) throw error; return null; });
+ const closeNative = () => { try { native?.close(); } catch { /* Already closed. */ } native = null; };
+ if (signal.aborted) { closeNative(); throw abortError(); }
  const reset = () => { ctx.clearRect(0, 0, width, height); rendered = -1; previous = undefined; snapshot = undefined; };
+ async function composeNative(index: number, current: number) {
+  if (index === rendered) return;
+  const result = await native!.decode({ frameIndex: index, completeFramesOnly: true });
+  try {
+   if (signal.aborted || disposed || current !== request) throw abortError();
+   ctx.clearRect(0, 0, width, height); ctx.drawImage(result.image, 0, 0, width, height); rendered = index;
+  } finally { result.image.close(); }
+ }
  async function compose(index: number, current: number) {
+  if (native) {
+   try { await composeNative(index, current); return; }
+   catch (error) {
+    if (signal.aborted || disposed || current !== request) throw error instanceof DOMException && error.name === 'AbortError' ? error : abortError();
+    closeNative(); reset();
+   }
+  }
   if (index < rendered) reset();
   while (rendered < index) {
    if (signal.aborted || disposed || current !== request) throw abortError();
    if (previous?.disposalType === 2) ctx.clearRect(previous.dims.left, previous.dims.top, previous.dims.width, previous.dims.height);
    else if (previous?.disposalType === 3 && snapshot) ctx.putImageData(snapshot, 0, 0);
-   const frame = decompressFrame(frames[rendered + 1], gif!.gct, true);
+   const frame = decompressFrame(frames[rendered + 1], gif!.gct, false), { dims } = frame;
    snapshot = frame.disposalType === 3 ? ctx.getImageData(0, 0, width, height) : undefined;
-   patch.width = frame.dims.width; patch.height = frame.dims.height;
-   patch.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(frame.patch), frame.dims.width, frame.dims.height), 0, 0);
-   ctx.drawImage(patch, frame.dims.left, frame.dims.top);
-   previous = { dims: frame.dims, disposalType: frame.disposalType }; rendered++;
+   if (patch.width !== dims.width || patch.height !== dims.height) { patch.width = dims.width; patch.height = dims.height; }
+   if (pixels?.width !== dims.width || pixels.height !== dims.height) pixels = new ImageData(dims.width, dims.height);
+   const words = new Uint32Array(pixels.data.buffer), colors = paletteWords(frame.colorTable, palettes), source = frame.pixels, transparent = frame.transparentIndex;
+   for (let i = 0; i < words.length; i++) { const color = source[i]; words[i] = color === transparent ? 0 : colors[color & 255]; }
+   patchContext.putImageData(pixels, 0, 0);
+   ctx.drawImage(patch, dims.left, dims.top);
+   previous = { dims, disposalType: frame.disposalType }; rendered++;
    if (rendered % 8 === 0) await yieldFrame();
   }
  }
- const dispose = () => { if(disposed)return;disposed = true; request++; signal.removeEventListener('abort', dispose); snapshot = undefined; previous = undefined; frames = []; gif = null; surface.width = surface.height = patch.width = patch.height = thumb.width = thumb.height = 0; };
+ const dispose = () => { if(disposed)return;disposed = true; request++; signal.removeEventListener('abort', dispose); closeNative(); snapshot = undefined; pixels = undefined; previous = undefined; frames = []; gif = null; surface.width = surface.height = patch.width = patch.height = thumb.width = thumb.height = 0; };
  signal.addEventListener('abort', dispose, { once: true });
  try {
   const thumbnails: string[] = [];
@@ -107,6 +157,7 @@ async function gifPreview(blob: Blob, signal: AbortSignal, withThumbnails = true
   reset(); thumb.width = thumb.height = 0;
   return {
    duration, thumbnails, frameCount: frames.length, dispose,
+   frameAt: time => frameIndexAt(ends, time),
    drawAt(canvas, time) {
     const current = ++request;
     queue = queue.catch(() => {}).then(async () => {
@@ -171,6 +222,7 @@ async function webpPreview(blob: Blob, signal: AbortSignal, withThumbnails = tru
   await reset(); thumb.width = thumb.height = 0;
   return {
    duration, thumbnails, frameCount: animation.frames.length, still, loopCount: animation.loopCount, dispose,
+   frameAt: time => frameIndexAt(ends, Math.max(0, Number.isFinite(time) ? time : 0)),
    drawAt(canvas, time) {
     const current = ++request;
     queue = queue.catch(() => {}).then(async () => {

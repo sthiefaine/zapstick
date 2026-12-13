@@ -8,7 +8,7 @@ import {MEDIA_LIMITS, MediaValidationError, validateIncomingSticker, validateMed
 sharp.concurrency(1);
 sharp.cache({memory: 16, files: 0, items: 0});
 const PIXELS = 80_000_000;
-const MAX_MS = MEDIA_LIMITS.seconds * 1000;
+const MAX_MS = MEDIA_LIMITS.createSeconds * 1000;
 const invalid = () => new MediaValidationError();
 
 function* chunks(buffer) {
@@ -92,7 +92,7 @@ function wavData(bytes) {
     } else if (item.name === 'data' && format && pcm === undefined && size && size % (format.channels * 2) === 0) pcm = bytes.subarray(item.start, item.end);
     else throw invalid();
   }
-  if (!format || !pcm || pcm.length / (format.rate * format.channels * 2) > 6) throw invalid();
+  if (!format || !pcm || pcm.length / (format.rate * format.channels * 2) > MEDIA_LIMITS.createSeconds) throw invalid();
   return {...format, pcm, duration: pcm.length / (format.rate * format.channels * 2)};
 }
 function alignSound(audio, milliseconds) {

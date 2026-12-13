@@ -1,25 +1,37 @@
-export const MAX_ANIMATION_SECONDS = 6;
+/** A sticker lasts six seconds at most, or nine once its author asks for the
+ * long format. Nothing longer is ever rendered, saved or sent. */
+export const DEFAULT_ANIMATION_SECONDS = 6, LONG_ANIMATION_SECONDS = 9, MAX_ANIMATION_SECONDS = LONG_ANIMATION_SECONDS;
+export const ANIMATION_LIMITS = [DEFAULT_ANIMATION_SECONDS, LONG_ANIMATION_SECONDS] as const;
+export type AnimationLimit = typeof ANIMATION_LIMITS[number];
+/** The limit an edit runs under: the long one only when it was asked for. */
+export function animationLimit(value: unknown): AnimationLimit {
+ return value === LONG_ANIMATION_SECONDS ? LONG_ANIMATION_SECONDS : DEFAULT_ANIMATION_SECONDS;
+}
+/** The shortest limit that holds an existing duration, when a saved sticker is edited again. */
+export function limitFor(duration: number | undefined): AnimationLimit {
+ return Number.isFinite(duration) && duration! > DEFAULT_ANIMATION_SECONDS + .1 ? LONG_ANIMATION_SECONDS : DEFAULT_ANIMATION_SECONDS;
+}
 export type TrimSelection = { start: number; duration: number };
 const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-export function normalizeTrim(total: number, start: number, duration: number): TrimSelection {
+export function normalizeTrim(total: number, start: number, duration: number, limit: number = DEFAULT_ANIMATION_SECONDS): TrimSelection {
  total = Math.max(0, finite(total));
  if (!total) return { start: 0, duration: 0 };
  const minimum = Math.min(.1, total);
- const length = clamp(finite(duration, minimum), minimum, Math.min(MAX_ANIMATION_SECONDS, total));
+ const length = clamp(finite(duration, minimum), minimum, Math.max(minimum, Math.min(limit, total)));
  return { start: clamp(finite(start), 0, Math.max(0, total - length)), duration: length };
 }
-export function moveTrimHandle(total: number, selection: TrimSelection, edge: 'start' | 'end', value: number): TrimSelection {
- const current = normalizeTrim(total, selection.start, selection.duration);
+export function moveTrimHandle(total: number, selection: TrimSelection, edge: 'start' | 'end', value: number, limit: number = DEFAULT_ANIMATION_SECONDS): TrimSelection {
+ const current = normalizeTrim(total, selection.start, selection.duration, limit);
  if (!current.duration) return current;
  const minimum = Math.min(.1, total);
  if (edge === 'start') {
   const start = clamp(finite(value), 0, total - minimum);
-  const end = clamp(current.start + current.duration, start + minimum, Math.min(total, start + MAX_ANIMATION_SECONDS));
+  const end = clamp(current.start + current.duration, start + minimum, Math.min(total, start + limit));
   return { start, duration: end - start };
  }
  const end = clamp(finite(value), minimum, total);
- const start = clamp(current.start, Math.max(0, end - MAX_ANIMATION_SECONDS), end - minimum);
+ const start = clamp(current.start, Math.max(0, end - limit), end - minimum);
  return { start, duration: end - start };
 }
 export function gifFrameDelay(milliseconds: number | undefined): number {

@@ -83,6 +83,18 @@ test('recording waits for actual onstart and counts six seconds from that event'
   assert.ok(blob.size > 0); assert.equal(elapsed.at(-1), 6); assert.deepEqual(states, ['waiting', 'recording', 'idle']);
  } finally { env.restore(); }
 });
+test('an edit in the long format records up to nine seconds, and no session goes beyond', async context => {
+ const env = environment(), elapsed = []; let now = 0;
+ context.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] }); context.mock.method(performance, 'now', () => now);
+ try {
+  const session = env.create({ seconds: 9, onElapsed: seconds => elapsed.push(seconds) }), pending = session.record(); await tick();
+  now += 6500; context.mock.timers.tick(6500); assert.equal(env.status.stoppedTracks, 0, 'still recording after six seconds');
+  now += 2500; context.mock.timers.tick(2500); assert.ok((await pending).size > 0); assert.equal(elapsed.at(-1), 9);
+  // An out-of-range request is brought back to the long limit.
+  now = 0; const capped = env.create({ seconds: 60, onElapsed: seconds => elapsed.push(seconds) }), next = capped.record(); await tick();
+  now += 9000; context.mock.timers.tick(9000); assert.ok((await next).size > 0); assert.equal(elapsed.at(-1), 9);
+ } finally { env.restore(); }
+});
 test('a recorder that never starts times out after five seconds and releases capture', async context => {
  const env = environment({ autoStart: false }), states = [];
  context.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
