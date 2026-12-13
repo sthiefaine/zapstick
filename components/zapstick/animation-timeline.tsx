@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { LoaderCircle, Pause, Play } from 'lucide-react';
 import { usePreferences } from '@/components/preferences-provider';
 import { formatTimelineTime, moveTrimHandle, normalizeTrim, type TrimSelection } from '@/lib/stickers/timeline';
@@ -98,7 +98,8 @@ export function AnimationTimeline({ compact=false, duration, selection, thumbnai
  </div>;
 }
 
-export function GifAnimationCanvas({ preview, playing, active, start, length, seek, clock, onTimeUpdate, onError, style, label }: { clock?:()=>number|null; preview: AnimationPreview; playing: boolean; active: boolean; start: number; length: number; seek: { time: number; revision: number }; onTimeUpdate: (time: number) => void; onError: (error: unknown) => void; style: CSSProperties; label: string }) {
+/** Drawn at its natural size; the stage variables place it like any other media (see `.stage-media`). */
+export function GifAnimationCanvas({ preview, playing, active, start, length, seek, clock, onTimeUpdate, onError, label }: { clock?:()=>number|null; preview: AnimationPreview; playing: boolean; active: boolean; start: number; length: number; seek: { time: number; revision: number }; onTimeUpdate: (time: number) => void; onError: (error: unknown) => void; label: string }) {
  const canvas = useRef<HTMLCanvasElement>(null), lastTime = useRef(seek.time);
  const callbacks = useRef({ onTimeUpdate, onError });
  callbacks.current = { onTimeUpdate, onError };
@@ -117,5 +118,5 @@ export function GifAnimationCanvas({ preview, playing, active, start, length, se
   void render();
   return () => { cancelled = true; clearTimeout(timer); };
  }, [preview, playing, active, start, length, seek,clock]);
- return <canvas className="stage-media" ref={canvas} width={0} height={0} role="img" aria-label={label} style={style}/>;
+ return <canvas className="stage-media" ref={canvas} width={0} height={0} role="img" aria-label={label}/>;
 }

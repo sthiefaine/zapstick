@@ -55,6 +55,24 @@ const excerptRows:readonly Row[]=[
  ['À {time} s dans le sticker','At {time} s in the sticker','Aos {time} s no sticker','A los {time} s en el sticker','Bei {time} s im Sticker','在贴纸的第 {time} 秒','スタンプの{time}秒から','На {time} с стикера'],
  ['Changer le son et régler le volume','Change sound and volume','Trocar o som e ajustar o volume','Cambiar sonido y volumen','Sound und Lautstärke ändern','更换声音及调整音量','音声と音量を変更','Заменить звук и настроить громкость'],
 ];
-const allRows=[...rows,...excerptRows];
+// Framing tool: gestures on the preview, zoom, tilt, presets and their keyboard help.
+const framingRows:readonly Row[]=[
+ ['Aperçu du sticker','Sticker preview','Prévia da figurinha','Vista previa del sticker','Sticker-Vorschau','贴纸预览','ステッカーのプレビュー','Предпросмотр стикера'],
+ ['Flèches : déplacer (Maj : plus vite). + et − : zoomer. Les mêmes réglages existent en boutons sous l’aperçu.','Arrow keys: move (Shift: faster). + and −: zoom. The same settings are available as buttons below the preview.','Setas: mover (Shift: mais rápido). + e −: zoom. Os mesmos ajustes estão disponíveis em botões abaixo da prévia.','Flechas: mover (Mayús: más rápido). + y −: zoom. Los mismos ajustes están disponibles como botones debajo de la vista previa.','Pfeiltasten: verschieben (Umschalt: schneller). + und −: zoomen. Dieselben Einstellungen gibt es als Schaltflächen unter der Vorschau.','方向键：移动（按住 Shift 更快）。+ 和 −：缩放。预览下方的按钮提供相同的设置。','矢印キー：移動（Shiftで速く）。+ と −：拡大縮小。同じ操作はプレビュー下のボタンでも行えます。','Стрелки: перемещение (Shift — быстрее). + и −: масштаб. Те же настройки доступны кнопками под предпросмотром.'],
+ ['Zoom arrière','Zoom out','Diminuir zoom','Alejar','Herauszoomen','缩小','ズームアウト','Уменьшить масштаб'],
+ ['Zoom avant','Zoom in','Aumentar zoom','Acercar','Hineinzoomen','放大','ズームイン','Увеличить масштаб'],
+ ['Inclinaison','Tilt','Inclinação','Inclinación','Neigung','倾斜','傾き','Наклон'],
+ ['Incliner vers la gauche','Tilt left','Inclinar para a esquerda','Inclinar a la izquierda','Nach links neigen','向左倾斜','左に傾ける','Наклонить влево'],
+ ['Incliner vers la droite','Tilt right','Inclinar para a direita','Inclinar a la derecha','Nach rechts neigen','向右倾斜','右に傾ける','Наклонить вправо'],
+ ['Ajuster','Fit','Ajustar','Ajustar','Einpassen','适应','全体表示','Вписать'],
+ ['Remplir','Fill','Preencher','Llenar','Füllen','填满','枠いっぱい','Заполнить'],
+ ['Réinitialiser','Reset','Redefinir','Restablecer','Zurücksetzen','重置','リセット','Сбросить'],
+ ['Réinitialiser le cadrage','Reset framing','Redefinir o enquadramento','Restablecer el encuadre','Bildausschnitt zurücksetzen','重置构图','位置とサイズをリセット','Сбросить кадрирование'],
+ ['Tourner d’un quart de tour','Rotate a quarter turn','Girar um quarto de volta','Girar un cuarto de vuelta','Um eine Vierteldrehung drehen','旋转 90 度','90度回転','Повернуть на четверть оборота'],
+ ['Déplacer pas à pas','Move step by step','Mover passo a passo','Mover paso a paso','Schrittweise verschieben','逐步移动','少しずつ移動','Перемещать по шагам'],
+ ['Glisse pour déplacer · pince pour zoomer et incliner','Drag to move · pinch to zoom and tilt','Arraste para mover · pince para ampliar e inclinar','Arrastra para mover · pellizca para ampliar e inclinar','Zum Verschieben ziehen · mit zwei Fingern zoomen und neigen','拖动以移动 · 双指缩放和倾斜','ドラッグで移動・2本指で拡大縮小と傾き','Перетаскивай · масштабируй и наклоняй двумя пальцами'],
+ ['Glisse pour déplacer · molette pour zoomer','Drag to move · scroll to zoom','Arraste para mover · role para ampliar','Arrastra para mover · usa la rueda para ampliar','Zum Verschieben ziehen · zum Zoomen scrollen','拖动以移动 · 滚轮缩放','ドラッグで移動・ホイールで拡大縮小','Перетаскивай · масштабируй колесом мыши'],
+];
+const allRows=[...rows,...excerptRows,...framingRows];
 export const studioSources=allRows.map(row=>row[0]);
 export const studioTranslations=Object.fromEntries(SUPPORTED_LOCALES.map((locale,index)=>[locale,Object.fromEntries(allRows.map(row=>[row[0],row[index]]))])) as Record<Locale,Record<string,string>>;

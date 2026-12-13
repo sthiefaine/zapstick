@@ -1,0 +1,64 @@
+/* Framing tool: the preview is the control. Guides and read-out live on the
+   stage; zoom, tilt, presets and nudges repeat every gesture with single taps. */
+
+/* On the stage */
+.frame-guides{position:absolute;inset:0;z-index:4;pointer-events:none;--frame-line-dark:#0008;--frame-line-light:#fffd;--frame-magnet:#ff2d78}
+.frame-grid{position:absolute;inset:0;opacity:0;transition:opacity .16s ease;background:
+ linear-gradient(to right,transparent calc(33.333% - 1px),var(--frame-line-dark) calc(33.333% - 1px) 33.333%,var(--frame-line-light) 33.333% calc(33.333% + 1px),transparent calc(33.333% + 1px) calc(66.667% - 1px),var(--frame-line-dark) calc(66.667% - 1px) 66.667%,var(--frame-line-light) 66.667% calc(66.667% + 1px),transparent calc(66.667% + 1px)),
+ linear-gradient(to bottom,transparent calc(33.333% - 1px),var(--frame-line-dark) calc(33.333% - 1px) 33.333%,var(--frame-line-light) 33.333% calc(33.333% + 1px),transparent calc(33.333% + 1px) calc(66.667% - 1px),var(--frame-line-dark) calc(66.667% - 1px) 66.667%,var(--frame-line-light) 66.667% calc(66.667% + 1px),transparent calc(66.667% + 1px))}
+.frame-guides[data-active] .frame-grid{opacity:.55}
+.frame-guides[data-square] .frame-grid{opacity:1;--frame-line-light:var(--frame-magnet)}
+.frame-guide{position:absolute;background:var(--frame-magnet);box-shadow:0 0 0 1px var(--frame-line-light)}
+.frame-guide-x{top:0;bottom:0;width:2px}
+.frame-guide-y{left:0;right:0;height:2px}
+.frame-guide-x.frame-guide-center{left:calc(50% - 1px)}
+.frame-guide-x.frame-guide-start{left:1px}
+.frame-guide-x.frame-guide-end{right:1px}
+.frame-guide-y.frame-guide-center{top:calc(50% - 1px)}
+.frame-guide-y.frame-guide-start{top:1px}
+.frame-guide-y.frame-guide-end{bottom:1px}
+.frame-readout,.frame-hint{position:absolute;top:8px;left:50%;transform:translateX(-50%);max-width:calc(100% - 16px);margin:0;padding:5px 10px;border-radius:999px;background:#111d;color:#fff;font-size:12px;font-weight:700;line-height:1.35;text-align:center}
+.frame-readout{font-variant-numeric:tabular-nums;white-space:nowrap;opacity:0;transition:opacity .2s ease}
+.frame-guides[data-active] .frame-readout{opacity:1}
+.frame-hint{display:flex;align-items:center;justify-content:center;gap:6px;width:max-content;font-weight:650;border-radius:14px}
+.frame-hint>svg{flex:none}
+.frame-hint-mouse{display:none}
+@media(hover:hover) and (pointer:fine){.frame-hint-touch{display:none}.frame-hint-mouse{display:inline}}
+/* A small preview on a short screen: the hint covers as little of it as possible. */
+@container (max-height:260px){.frame-hint{top:5px;max-width:calc(100% - 10px);padding:4px 8px;border-radius:10px;font-size:11px;line-height:1.2}.frame-hint>svg{display:none}}
+.stage[data-frame-animate] .stage-media{transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+
+/* Under the stage */
+.frame-controls{display:grid;gap:6px;min-width:0;color:var(--ink)}
+.frame-row{display:grid;grid-template-columns:44px minmax(0,1fr) 44px minmax(50px,auto);align-items:center;gap:6px;min-width:0}
+.frame-step,.frame-preset{border:1.5px solid var(--control-border);border-radius:12px;background:var(--surface);color:var(--ink);touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.frame-step{display:grid;place-items:center;min-width:44px;min-height:44px;padding:0}
+.frame-step:hover,.frame-preset:hover{background:var(--surface-2)}
+.frame-step:active,.frame-preset:active{background:var(--surface-3)}
+.frame-step[aria-disabled=true]{opacity:.45}
+.frame-value{min-width:50px;text-align:right;font-size:14px;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* The mark on the track is the 100 % notch: ln(1 / 0.2) / ln(20 / 0.2) of the way. */
+.frame-zoom{appearance:none;-webkit-appearance:none;display:block;width:100%;min-width:0;height:44px;margin:0;background:linear-gradient(var(--ink),var(--ink)) no-repeat calc((100% - 24px) * .3495 + 11px) 50% / 2px 14px;cursor:pointer;touch-action:pan-y}
+.frame-zoom::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:var(--muted)}
+.frame-zoom::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:24px;height:24px;margin-top:-10px;border:2px solid var(--ink);border-radius:50%;background:var(--accent)}
+.frame-zoom::-moz-range-track{height:4px;border-radius:4px;background:var(--muted)}
+.frame-zoom::-moz-range-thumb{box-sizing:border-box;width:24px;height:24px;border:2px solid var(--ink);border-radius:50%;background:var(--accent)}
+.frame-dial{position:relative;display:block;width:100%;min-width:0;height:44px;padding:0;border:1.5px solid var(--control-border);border-radius:12px;background:var(--surface);color:var(--ink);overflow:hidden;cursor:ew-resize;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.frame-dial-ticks,.frame-dial-marks{position:absolute;inset:0;pointer-events:none;-webkit-mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent);mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent)}
+/* A tick every 5° (20 px), a taller one every 45° (180 px), both centred on the needle at 0°. */
+.frame-dial-ticks{color:var(--muted);background:
+ linear-gradient(90deg,transparent calc(50% - 1px),currentColor calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px)) calc(50% + var(--frame-dial-shift,0px)) 100% / 180px 15px repeat-x,
+ linear-gradient(90deg,transparent calc(50% - .5px),currentColor calc(50% - .5px) calc(50% + .5px),transparent calc(50% + .5px)) calc(50% + var(--frame-dial-shift,0px)) 100% / 20px 8px repeat-x}
+.frame-dial-mark{position:absolute;top:5px;transform:translateX(-50%);color:var(--muted);font-size:10px;font-weight:650;line-height:1;font-variant-numeric:tabular-nums}
+.frame-dial-zero{color:var(--ink);font-weight:800}
+.frame-dial-needle{position:absolute;left:calc(50% - 1.5px);bottom:0;width:3px;height:24px;border-radius:2px 2px 0 0;background:var(--ink);box-shadow:0 0 0 1.5px var(--surface);pointer-events:none}
+.frame-presets,.frame-nudges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;min-width:0}
+.frame-preset{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;min-height:52px;padding:5px 2px;font-size:12px;font-weight:650;line-height:1.15;text-align:center}
+.frame-preset>svg{flex:none}
+.frame-preset>span{max-width:100%;overflow-wrap:anywhere;hyphens:auto}
+.frame-controls :where(button,input):focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.frame-controls :where(button,input):disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:359px){.frame-row{grid-template-columns:44px minmax(0,1fr) 44px minmax(44px,auto);gap:4px}.frame-value{min-width:44px;font-size:13px}.frame-preset{font-size:11px}.frame-presets,.frame-nudges{gap:4px}}
+@media(prefers-reduced-motion:reduce){.frame-grid,.frame-readout,.stage[data-frame-animate] .stage-media{transition:none!important}}
+[data-reduced-motion=true] .frame-grid,[data-reduced-motion=true] .frame-readout,[data-reduced-motion=true] .stage[data-frame-animate] .stage-media{transition:none!important}
+@media(forced-colors:active){.frame-guides{--frame-line-dark:Canvas;--frame-line-light:CanvasText;--frame-magnet:Highlight}.frame-readout,.frame-hint{background:Canvas;color:CanvasText;border:1px solid CanvasText}.frame-step,.frame-preset,.frame-dial{background:ButtonFace;color:ButtonText;border-color:ButtonText}.frame-dial-ticks,.frame-dial-mark{color:ButtonText}.frame-dial-needle{background:Highlight;box-shadow:none}.frame-zoom{background-image:linear-gradient(CanvasText,CanvasText)}.frame-zoom::-webkit-slider-runnable-track{background:ButtonText}.frame-zoom::-webkit-slider-thumb{background:Highlight;border-color:ButtonText}.frame-zoom::-moz-range-track{background:ButtonText}.frame-zoom::-moz-range-thumb{background:Highlight;border-color:ButtonText}}

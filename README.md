@@ -15,7 +15,7 @@ La version de production se construit avec `npm run build`. `npm start` lance le
 
 ## Fonctionnalités
 
-- Éditeur mobile à hauteur d’écran : aperçu permanent et agrandissable, rail d’outils compact, réglages seuls défilants et action de création toujours accessible. Navigation au clavier et adaptation au clavier logiciel.
+- Éditeur mobile à hauteur d’écran : aperçu permanent et agrandissable, réglages seuls défilants, rail d’outils compact sous les réglages et action de création toujours accessible. Navigation au clavier et adaptation au clavier logiciel.
 - Interface conçue pour le mobile : atelier interactif sur un seul écran, outils intégrés, identité vert pâle, logo sticker et interactions tactiles.
 - Thèmes clair, sombre et système ; huit langues avec URL propre, sélecteur de langue avec drapeaux dans le header, choix mémorisés et document traduit.
 - Accessibilité : navigation au clavier, commandes alternatives aux gestes, focus visible, contraste et mode de réduction des animations.
@@ -24,7 +24,7 @@ La version de production se construit avec `npm run build`. `npm start` lance le
 - Collection persistante dans IndexedDB, favoris, recherche et filtres. Collections de rangement personnalisées, sélection et déplacement groupés, renommage et suppression annulable sans perte de médias.
 - Glisser-déposer des stickers entre collections, ordre manuel des stickers et des collections, poignées tactiles et navigation au clavier. Le rangement et l’ordre sont inclus dans les sauvegardes ; les anciennes sauvegardes restent compatibles. Import multiple de fichiers depuis la collection ou par dépôt de fichiers.
 - Icône de partage dans le header, à gauche de la langue : partage natif, copie du lien ou lien sélectionnable. Carte d’import animée brièvement, avec respect de la réduction des animations.
-- Déplacement du visuel au doigt et zoom à deux doigts, avec commandes de cadrage alternatives.
+- Cadrage direct sur l’aperçu : un doigt déplace, deux doigts zooment et inclinent autour du point pincé, la molette zoome sur le curseur et un double appui alterne entre entier et rempli. Zoom de 20 à 2 000 %, inclinaison libre au degré près, repères magnétiques (centre, bords, angles droits). Chaque geste a son équivalent en bouton, curseur et clavier.
 - Suppressions annulables pendant 12 secondes.
 - Packs fixes ou animés : création, renommage, couleur, ajout/retrait et suppression sans perte des médias.
 - Import local PNG/JPEG/WebP/GIF/MP4/WebM, jusqu’à 20 Mo.
@@ -32,7 +32,7 @@ La version de production se construit avec `npm run build`. `npm start` lance le
 - Présentation de 30 secondes dans les huit langues du site : 23 plans rapides, typographie originale adaptée aux écritures, import X, stickers animés et démonstration des deux sons à la suite. Musique originale à 150 BPM abaissée pendant les exemples sonores, sous-titres optionnels désactivés par défaut. Lecture au clic sans chargement MP4 préalable ; pause hors vue ou à la navigation. La vidéo suit exactement la langue du site.
 - Import des publications X publiques par FxTwitter API v2 ; liens directs de médias X, Giphy et Tenor.
 - Bouton « Coller et importer » : lecture du presse-papiers au clic et import immédiat du lien. Nécessite HTTPS ou localhost et l’autorisation du navigateur ; le collage manuel reste disponible.
-- Atelier avec aperçu animé, déplacement, zoom, rotation et choix du fond. Texte déplaçable avec trois polices, couleurs et fond ; jusqu’à huit émojis déplaçables et redimensionnables, depuis la grille ou le clavier du téléphone. Placement direct au doigt dans la vignette, sans devoir agrandir l’aperçu ni arrêter l’animation.
+- Atelier avec aperçu animé, cadrage (déplacement, zoom jusqu’à 2 000 %, inclinaison libre) et choix du fond. Texte déplaçable avec trois polices, couleurs et fond ; jusqu’à huit émojis déplaçables et redimensionnables, depuis la grille ou le clavier du téléphone. Placement direct au doigt dans la vignette, sans devoir agrandir l’aperçu ni arrêter l’animation.
 - Fond personnalisable avec présélections, roue teinte/saturation, luminosité et code hexadécimal. Bouton Recommencer contrasté pour vider le brouillon sans toucher à la collection.
 - Outil Son pour les animations : deux blocs déplaçables, sélection de l’extrait sur sa forme d’onde avec deux poignées, écoute séparée de l’extrait. Le deuxième son se place automatiquement après le premier et suit ses ajustements. Sources vidéo, fichier audio, microphone (prise de 6 s maximum) ou lien HTTPS. Une corbeille visible retire chaque piste séparément. Le son original des vidéos est sélectionné automatiquement quand il est décodable ; un passage choisi explicitement reste indépendant de la découpe vidéo. Audio traité localement, conservé avec le sticker dans IndexedDB et les sauvegardes JSON.
 - Export vidéo avec son en MP4 H.264/AAC, ou WebM VP8/Opus si ces encodeurs MP4 sont indisponibles. Aperçu du fichier produit ; les exports GIF/WebP restent silencieux. Une passerelle facultative permet de préparer une réception native sur WhatsApp, après association privée et validation sur téléphone ; elle reste désactivée par défaut.

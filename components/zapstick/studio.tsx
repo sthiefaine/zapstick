@@ -1,6 +1,6 @@
 'use client';
-import { useState, useRef, useEffect, useMemo, type PointerEvent as ReactPointerEvent } from 'react';
-import { ClipboardPaste, ArrowRight, ArrowLeft, ArrowUp, ArrowDown, Check, Download, LoaderCircle, Plus, Type, Palette, SlidersHorizontal, RotateCw, RotateCcw, Play, Pause, Move, RefreshCw, X, FolderPlus, Smile, AudioLines, Maximize2, Minimize2, MessageCircle } from 'lucide-react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { ClipboardPaste, ArrowRight, Check, Download, LoaderCircle, Plus, Type, Palette, Crop, RotateCcw, Play, Pause, X, FolderPlus, Smile, AudioLines, Maximize2, Minimize2, MessageCircle } from 'lucide-react';
 import { defaults, loadImage, type EditOptions } from '@/lib/stickers/convert';
 import type { Sticker, Pack } from '@/lib/stickers/types';
 import { resolveImport, downloadRemote, type RemoteMedia } from '@/lib/stickers/import';
@@ -30,6 +30,9 @@ import {useSoundTransport} from './use-sound-transport';
 import {resolveAudioRecipes,planTrackAudioWindow,audioSourceDuration,type AudioLayer} from '@/lib/stickers/audio';
 import type {EmojiOverlay,TextStyle,OverlaySelection} from '@/lib/stickers/overlays';
 import {useConfirmAction} from './confirm-action';
+import {useFraming} from './use-framing';
+import {FramingControls,FrameGuides} from './framing-controls';
+import type {Frame} from '@/lib/stickers/framing';
 import './studio-controls.css';
 import './studio-workspace.css';
 const EMPTY_SOUND_LAYERS:readonly AudioLayer[]=[];
@@ -61,10 +64,8 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const [audioOrigin,setAudioOrigin]=useState(0),[previewExpanded,setPreviewExpanded]=useState(false),[keyboardOpen,setKeyboardOpen]=useState(false);
     const inspector=useRef<HTMLDivElement>(null);
     const clipboardAbort=useRef<AbortController|null>(null);
-    const file = useRef<HTMLInputElement>(null), video = useRef<HTMLVideoElement>(null), alive = useRef(true), generation = useRef(0), importOperation=useRef(false), pointers = useRef(new Map<number, {
-        x: number;
-        y: number;
-    }>());
+    const file = useRef<HTMLInputElement>(null), video = useRef<HTMLVideoElement>(null), alive = useRef(true), generation = useRef(0), importOperation=useRef(false);
+    const stage = useRef<HTMLDivElement>(null), stageArea = useRef<HTMLDivElement>(null);
     const src = useMediaUrl(draft?.blob, draft?.src);
     const pendingVideoSeek=useRef<number|null>(null),[timelineEditing,setTimelineEditing]=useState(false);
     useEffect(()=>{pendingVideoSeek.current=null;},[src]);
@@ -87,7 +88,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const matchingPacks = packs.filter(p => p.kind === kind);
     useEffect(() => { if(!active)cancelClipboard(); }, [active]);
     useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++;clipboardAbort.current?.abort();clipboardAbort.current=null; }; }, []);
-    useEffect(() => { cancelClipboard();generation.current++;setOptions({ ...defaults,duration:draft?.sound?.duration??defaults.duration, animated: draft?.kind === 'animated' }); setName(draft?.name ?? ''); setPackId(''); setTool(draft?'crop':null);setPreviewExpanded(false); setResult(null); setError(''); setDuration(0); setPlaying(!reduceMotion&&!draft?.sound); setOverlaySelection(null); setBackgroundOriginal(null);setAudioOrigin(0); setPlayhead(0); setSeekRequest({ time: 0, revision: 0 }); pointers.current.clear(); }, [draft?.id]);
+    useEffect(() => { cancelClipboard();generation.current++;setOptions({ ...defaults,duration:draft?.sound?.duration??defaults.duration, animated: draft?.kind === 'animated' }); setName(draft?.name ?? ''); setPackId(''); setTool(draft?'crop':null);setPreviewExpanded(false); setResult(null); setError(''); setDuration(0); setPlaying(!reduceMotion&&!draft?.sound); setOverlaySelection(null); setBackgroundOriginal(null);setAudioOrigin(0); setPlayhead(0); setSeekRequest({ time: 0, revision: 0 }); }, [draft?.id]);
     useEffect(() => {
         const controller = new AbortController(); let preview: AnimationPreview | undefined;
         setAnimationPreview(null); setTimelineLoading(false);
@@ -241,26 +242,6 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
         if (alive.current)
             setLoading('');
     } }
-    function pointerDown(e: ReactPointerEvent<HTMLDivElement>) { if (!previewExpanded || !draft || result || progress >= 0 || backgroundBusy)
-        return; e.currentTarget.setPointerCapture(e.pointerId); pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
-    function pointerMove(e: ReactPointerEvent<HTMLDivElement>) { const points = pointers.current; if (!points.has(e.pointerId) || progress >= 0 || backgroundBusy)
-        return; const before = Array.from(points.values()), old = points.get(e.pointerId)!; points.set(e.pointerId, { x: e.clientX, y: e.clientY }); const after = Array.from(points.values()); if (points.size === 1) {
-        const ratio = 512 / e.currentTarget.clientWidth;
-        setOptions(p => ({ ...p, offsetX: Math.max(-400, Math.min(400, (p.offsetX ?? 0) + (e.clientX - old.x) * ratio)), offsetY: Math.max(-400, Math.min(400, (p.offsetY ?? 0) + (e.clientY - old.y) * ratio)) }));
-    }
-    else if (points.size === 2) {
-        const distance = (a: {
-            x: number;
-            y: number;
-        }, b: {
-            x: number;
-            y: number;
-        }) => Math.hypot(a.x - b.x, a.y - b.y);
-        const previous = distance(before[0], before[1]), next = distance(after[0], after[1]);
-        if (previous > 0)
-            setOptions(p => ({ ...p, zoom: Math.max(.35, Math.min(3, p.zoom * next / previous)) }));
-    } }
-    function pointerEnd(e: ReactPointerEvent<HTMLDivElement>) { pointers.current.delete(e.pointerId); }
     async function save() {
         if (!draft?.blob || progress >= 0 || !sound.excerptsReady || sound.pending || timelineEditing)
             return;
@@ -302,6 +283,11 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     }
     function reset() { cancelClipboard();sound.cancel();soundTransport.stop();generation.current++; onDraft(null); setResult(null); setLoading(''); setRemote([]); setLink(''); setError('');setDragging(false);window.scrollTo({top:0,behavior:'instant'});requestAnimationFrame(()=>{if(alive.current)document.getElementById('studio-import-media')?.focus({preventScroll:true});}); }
     const disabled = !!loading || timelineLoading || progress >= 0 || backgroundBusy || gifBusy || soundExportBusy || sound.pending || sound.microphone!=='idle';
+    // Framing is a mode of the preview: while "Cadrer" is open the stage is large and follows the fingers.
+    const framingMode = !!draft && !result && tool === 'crop', framingReady = framingMode && active && progress < 0 && !backgroundBusy;
+    const frame = useMemo<Frame>(() => ({ zoom: o.zoom, rotation: o.rotation, offsetX: o.offsetX ?? 0, offsetY: o.offsetY ?? 0 }), [o.zoom, o.rotation, o.offsetX, o.offsetY]);
+    const applyFrame = useCallback((next: Frame) => setOptions(p => p.zoom === next.zoom && p.rotation === next.rotation && (p.offsetX ?? 0) === next.offsetX && (p.offsetY ?? 0) === next.offsetY ? p : { ...p, ...next }), []);
+    const framing = useFraming({ stage, surface: stageArea, frame, enabled: framingReady, resetKey: draft?.id, haptics: !reduceMotion, onChange: applyFrame });
     const overlayControls={text:o.text,textStyle:o.textStyle,emojis:o.emojis,selectedId:overlaySelection,onSelect:setOverlaySelection,onChangeTextStyle:(value:TextStyle)=>update('textStyle',value),onChangeEmojis:async(value:EmojiOverlay[])=>{if(value.length<(o.emojis?.length??0)&&!await confirm({title:t('Supprimer l’émoji'),description:t('Supprimer « {name} » ?',{name:o.emojis?.find(item=>!value.some(next=>next.id===item.id))?.emoji??'😊'})}))return;update('emojis',value);},disabled};
     function backgroundWorking(value:boolean){setBackgroundBusy(value);onWorking(value);}
     function gifWorking(value:boolean){setGifBusy(value);onWorking(value||soundExportBusy);}
@@ -326,28 +312,31 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
         onDraft({...draft,blob:original.blob,mime:original.mime,kind:original.kind,isSticker:original.isSticker});
         setAudioOrigin(original.audioOrigin);setOptions(current=>({...current,start:original.start,duration:original.duration,animated:original.animated}));setPlayhead(original.start);setSeekRequest(current=>({time:original.start,revision:current.revision+1}));setBackgroundOriginal(null);
     }
-    return <section className={`studio screen ${draft ? 'has-media' : ''} ${draft&&!result?'studio-editing':''} ${previewExpanded?'preview-expanded':''} ${keyboardOpen?'keyboard-open':''} ${result ? 'studio-complete' : ''} ${tool ? 'has-active-tool' : ''}`} aria-label={t("Créer un sticker")} hidden={!active}>
+    return <section className={`studio screen ${draft ? 'has-media' : ''} ${draft&&!result?'studio-editing':''} ${framingMode?'framing':''} ${previewExpanded&&!framingMode?'preview-expanded':''} ${keyboardOpen&&!framingMode?'keyboard-open':''} ${result ? 'studio-complete' : ''} ${tool ? 'has-active-tool' : ''}`} aria-label={t("Créer un sticker")} hidden={!active}>
   <div className="studio-preview-dock">
   {draft || result ? <div className="screen-title studio-title"><div><h1>{result ? t("Enregistré") : t("Modifier")}</h1></div>{draft && !result ? <div className="studio-title-actions"><button type="button" className="studio-reset" disabled={progress>=0||backgroundBusy||gifBusy||soundExportBusy} onClick={reset}><RotateCcw size={17} aria-hidden="true"/>{t('Recommencer')}</button></div> : null}</div> : <h1 className="sr-only">{t("Créer un sticker")}</h1>}
   <input ref={file} hidden type="file" accept={accepted} onChange={e => { chooseFile(e.target.files?.[0]); e.target.value = ''; }}/>
   {!draft ? <form className="link-entry" aria-busy={!!loading} onSubmit={e => { e.preventDefault(); importLink(); }}><label className="sr-only" htmlFor="source-link">{t("Lien X ou lien direct vers un média")}</label><input id="source-link" type="url" placeholder={t("Lien X ou média direct")} value={link} onChange={e => setLink(e.target.value)} required disabled={!!loading}/><button className="clipboard-import" type="button" disabled={disabled} onClick={pasteAndImport} aria-label={t('Coller et importer')}><ClipboardPaste size={18} aria-hidden="true"/><span>{t('Coller et importer')}</span></button><button className="round-button dark" type="submit" disabled={!!loading || !link.trim()} aria-label={t("Récupérer le média")}>{loading ? <LoaderCircle size={18} className="spin"/> : <ArrowRight size={20}/>}</button></form> : null}
   {clipboardWaiting ? <div className="clipboard-permission"><p role="status">{t('En attente de ton autorisation…')}</p><button className="clipboard-cancel" type="button" onClick={cancelClipboard} aria-label={t('Annuler le collage')}>{t('Annuler')}</button></div> : null}
   {remote.length > 1 && !draft ? <div className="remote-choice" aria-label={t("Médias disponibles")}>{remote.map((m, i) => <button key={m.url} disabled={!!loading} onClick={() => selectRemote(m)} aria-label={t('Utiliser le média {count}', { count: i + 1 })}>{m.mime.startsWith('video/') ? <video src={m.url} crossOrigin="anonymous" muted playsInline preload="metadata"/> : <img src={m.url} crossOrigin="anonymous" referrerPolicy="no-referrer" alt={t('Média {count}', { count: i + 1 })}/>}<span>{i + 1}<ArrowRight size={14}/></span></button>)}</div> : null}
+  <div className="stage-area" ref={stageArea} {...(framingMode ? framing.surfaceProps : {})}>
   <div className={`stage-shell ${!draft ? 'stage-empty' : ''} ${dragging ? 'stage-dragging' : ''} ${result ? 'stage-success' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (!disabled)
         chooseFile(e.dataTransfer.files[0]); }}>
-   <div className={`stage ${draft ? 'checker' : ''} ${draft && !result ? 'stage-interactive' : ''}`} style={{ backgroundColor: result ? 'transparent' : o.background === 'transparent' ? undefined : o.background, backgroundImage: !result && o.background !== 'transparent' ? 'none' : undefined }} tabIndex={draft&&!result&&previewExpanded?0:undefined} role={draft&&!result?'group':undefined} aria-label={draft&&!result?t('Déplacer le sticker'):undefined} aria-describedby={draft&&!result?'sticker-keyboard-help':undefined} onKeyDown={e=>{if(!draft||result||progress>=0||backgroundBusy)return;const step=e.shiftKey?20:5;if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-'].includes(e.key)){e.preventDefault();if(e.key==='+'||e.key==='=')setOptions(p=>({...p,zoom:Math.min(3,p.zoom+.05)}));else if(e.key==='-')setOptions(p=>({...p,zoom:Math.max(.35,p.zoom-.05)}));else setOptions(p=>({...p,offsetX:Math.max(-400,Math.min(400,(p.offsetX??0)+(e.key==='ArrowLeft'?-step:e.key==='ArrowRight'?step:0))),offsetY:Math.max(-400,Math.min(400,(p.offsetY??0)+(e.key==='ArrowUp'?-step:e.key==='ArrowDown'?step:0)) )}));}}} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd}>
+   <div ref={stage} className={`stage ${draft ? 'checker' : ''} ${framingMode ? 'stage-interactive' : ''}`} style={{ backgroundColor: result ? 'transparent' : o.background === 'transparent' ? undefined : o.background, backgroundImage: !result && o.background !== 'transparent' ? 'none' : undefined }} tabIndex={framingMode?0:undefined} role={framingMode?'application':draft&&!result?'group':undefined} aria-label={framingMode?t('Cadrage'):draft&&!result?t('Aperçu du sticker'):undefined} aria-describedby={framingMode?'sticker-keyboard-help':undefined} onKeyDown={framingMode?framing.keyDown:undefined}>
     {result ? <StickerPreview sticker={result} active={active} className="finished-sticker"/> : draft && src ? <>
-     {draft.mime.startsWith('video/') ? <video ref={video} className="stage-media" src={src} muted playsInline autoPlay={active && playing && isAnimated} preload="auto" style={{ left: `${50 + (o.offsetX ?? 0) / 512 * 100}%`, top: `${50 + (o.offsetY ?? 0) / 512 * 100}%`, transform: `translate(-50%, -50%) rotate(${o.rotation}deg) scale(${o.zoom})` }} onLoadedMetadata={e => { const d = e.currentTarget.duration; if (!Number.isFinite(d) || d <= 0) {
+     {draft.mime.startsWith('video/') ? <video ref={video} className="stage-media" src={src} aria-label={draft.name} muted playsInline autoPlay={active && playing && isAnimated} preload="auto" onLoadedMetadata={e => { const d = e.currentTarget.duration; if (!Number.isFinite(d) || d <= 0) {
             setError(t("Cette vidéo ne peut pas être lue."));
             return;
         } setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
-            e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)setPlayhead(e.currentTarget.currentTime); }} onSeeked={flushPreviewSeek} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => setError(t("Vidéo illisible dans ce navigateur."))}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={setPlayhead} onError={reason => setError(message(reason))} label={draft.name} style={{ left: `${50 + (o.offsetX ?? 0) / 512 * 100}%`, top: `${50 + (o.offsetY ?? 0) / 512 * 100}%`, transform: `translate(-50%, -50%) rotate(${o.rotation}deg) scale(${o.zoom})` }}/> : <img className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} style={{ left: `${50 + (o.offsetX ?? 0) / 512 * 100}%`, top: `${50 + (o.offsetY ?? 0) / 512 * 100}%`, transform: `translate(-50%, -50%) rotate(${o.rotation}deg) scale(${o.zoom})` }} onError={() => setError(t("Cette image ne peut pas être lue."))}/>}
-     <div className="studio-overlays"><OverlayStage {...overlayControls} onSelect={id=>{setOverlaySelection(id);if(id)setTool(id==='text'?'text':'emoji');}}/></div>
+            e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)setPlayhead(e.currentTarget.currentTime); }} onSeeked={flushPreviewSeek} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => setError(t("Vidéo illisible dans ce navigateur."))}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={setPlayhead} onError={reason => setError(message(reason))} label={draft.name}/> : <img className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} onError={() => setError(t("Cette image ne peut pas être lue."))}/>}
+     <div className="studio-overlays"><OverlayStage {...overlayControls} interactive={!framingMode} onSelect={id=>{setOverlaySelection(id);if(id)setTool(id==='text'?'text':'emoji');}}/></div>
+     {framingMode ? <FrameGuides frame={frame} guides={framing.guides} active={framing.active} hint={!framing.touched}/> : null}
     </> : <><MediaImportCard onChoose={() => file.current?.click()} disabled={disabled} dragActive={dragging}/><HomeMemes disabled={disabled||!active}/></>}
     {(loading && !clipboardWaiting) || progress >= 0 ? <div className="stage-loading" role="status"><LoaderCircle className="spin" size={27}/><strong>{progress >= 0 ? t("Création du sticker…") : t(loading)}</strong>{progress >= 0 ? <><div className="progress-track"><span style={{ width: `${Math.max(4, progress)}%` }}/></div><small>{progress} %</small></> : null}</div> : null}
    </div>
    {draft && !result ? <><span className="stage-format">{isAnimated ? <><Play size={9} fill="currentColor"/>{t("ANIMÉ")}</> : t("FIXE")}</span>{isAnimated ? <button className="stage-play" aria-label={playing ? t("Mettre en pause") : t("Lire l’animation")} onClick={togglePlayback}>{playing ? <Pause size={15}/> : <Play size={15}/>}</button> : null}</> : null}
-   {draft&&!result?<button type="button" className="preview-resize" aria-label={previewExpanded?t('Réduire l’aperçu'):t('Agrandir l’aperçu')} aria-pressed={previewExpanded} onClick={()=>setPreviewExpanded(value=>!value)}>{previewExpanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}<span className="sr-only">{previewExpanded?t('Réduire'):t('Agrandir')}</span></button>:null}
+   {draft&&!result&&!framingMode?<button type="button" className="preview-resize" aria-label={previewExpanded?t('Réduire l’aperçu'):t('Agrandir l’aperçu')} aria-pressed={previewExpanded} onClick={()=>setPreviewExpanded(value=>!value)}>{previewExpanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}<span className="sr-only">{previewExpanded?t('Réduire'):t('Agrandir')}</span></button>:null}
+  </div>
   </div>
   {error ? <div className="inline-error" role="alert">{t(error)}<button aria-label={t("Fermer le message")} onClick={() => setError('')}><X size={16}/></button></div> : null}
   </div>
@@ -358,12 +347,11 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
    <SlackDownload key={result.id} sticker={result} disabled={gifBusy||soundExportBusy} onBusy={gifWorking}/>
    <button className="quiet-button result-another" disabled={gifBusy||soundExportBusy} onClick={reset}><Plus size={18}/>{t('Un autre')}</button>
   </div> : draft ? <>
-   <span id="sticker-keyboard-help" className="sr-only">{t("Utilise les flèches pour déplacer le sticker ; + et − pour zoomer.")}</span><p className="gesture-hint sr-only"><Move size={12}/>{t("Déplace au doigt · pince pour zoomer")}</p>{draft.kind === 'animated' && !canAnimate ? <p className="subtle-note">{t("Cette variante sera fixe. Utilise le GIF ou la vidéo d’origine pour garder l’animation.")}</p> : null}
-   <div className="toolbelt" role="group" aria-label={t("Personnaliser le sticker")}>{([{ id: 'crop', label: t("Cadrer"), icon: SlidersHorizontal }, { id: 'text', label: t("Texte"), icon: Type }, { id: 'emoji', label: t("Émojis"), icon: Smile }, { id: 'background', label: t("Fond"), icon: Palette }, { id: 'animation', label: t("Animation"), icon: Play }, {id:'sound',label:t('Son'),icon:AudioLines}] as const).map(item => <button key={item.id} data-tool={item.id} className={tool === item.id ? 'selected' : ''} aria-pressed={tool === item.id} aria-expanded={tool === item.id} aria-controls="studio-inline-settings" onClick={() => {setTool(item.id as Tool);setPreviewExpanded(item.id==='crop');inspector.current?.scrollTo({top:0});if(item.id==='text')setOverlaySelection('text');if(item.id==='emoji'&&overlaySelection==='text')setOverlaySelection(null);}} disabled={disabled}><span><item.icon size={20}/></span>{item.label}</button>)}</div>
+   <span id="sticker-keyboard-help" className="sr-only">{t("Flèches : déplacer (Maj : plus vite). + et − : zoomer. Les mêmes réglages existent en boutons sous l’aperçu.")}</span>{draft.kind === 'animated' && !canAnimate ? <p className="subtle-note">{t("Cette variante sera fixe. Utilise le GIF ou la vidéo d’origine pour garder l’animation.")}</p> : null}
    <div className="studio-inspector" ref={inspector}>
    {tool ? <div className="studio-inline-settings" id="studio-inline-settings" role="group" aria-labelledby="studio-settings-label">
     <span className="sr-only" id="studio-settings-label">{{ crop: t("Cadrage"), text: t("Texte"), emoji:t("Émojis"), background: t("Fond"), animation: t("Animation"), sound:t("Son"), organize: t("Nom et pack") }[tool]}</span>
-    {tool === 'crop' ? <><div className="range-row"><span>{t("Zoom")}</span><input aria-label={t("Zoom")} type="range" min=".35" max="3" step=".01" value={o.zoom} onChange={e => update('zoom', Number(e.target.value))}/><span>{Math.round(o.zoom * 100)} %</span></div><div className="position-controls">{[{key:'left',label:'Vers la gauche',icon:ArrowLeft,x:-10,y:0},{key:'up',label:'Vers le haut',icon:ArrowUp,x:0,y:-10},{key:'down',label:'Vers le bas',icon:ArrowDown,x:0,y:10},{key:'right',label:'Vers la droite',icon:ArrowRight,x:10,y:0}].map(direction=><button className="button light" key={direction.key} aria-label={t(direction.label)} onClick={()=>setOptions(p=>({...p,offsetX:Math.max(-400,Math.min(400,(p.offsetX??0)+direction.x)),offsetY:Math.max(-400,Math.min(400,(p.offsetY??0)+direction.y))}))}><direction.icon size={17}/></button>)}</div><div className="two-actions"><button className="button light" onClick={() => update('rotation', (o.rotation + 90) % 360)}><RotateCw size={16}/>{t("Tourner")}</button><button className="button light" onClick={() => setOptions(p => ({ ...p, zoom: 1, rotation: 0, offsetX: 0, offsetY: 0 }))}><RefreshCw size={16}/>{t("Recentrer")}</button></div></> : null}
+    {tool === 'crop' ? <FramingControls frame={frame} update={framing.update} announced={framing.announced} disabled={!framingReady}/> : null}
     {tool==='text'||tool==='emoji'?<TextStyleControls {...overlayControls} mode={tool==='emoji'?'emoji':'text'} onChangeText={value=>update('text',value)}/>:null}
     {tool === 'background' ? <>{draft.blob?<><BackgroundRemovalControl blob={draft.blob} animated={!isStillSource&&isAnimated} prepareSource={!isStillSource?prepareBackgroundSource:undefined} disabled={progress>=0||timelineLoading} onResult={removedBackground} onBusyChange={backgroundWorking}/>{backgroundOriginal?<button className="button light background-restore" disabled={backgroundBusy} onClick={restoreBackground}>{t('Rétablir le fond')}</button>:null}</>:null}<div className="swatches">{['transparent', '#ffffff', '#bfe8b0', '#e7f0df', '#f6c1a3', '#25252b'].map(color => <button key={color} className={`${color === 'transparent' ? 'checker' : ''} ${o.background === color ? 'chosen' : ''}`} style={{ backgroundColor: color === 'transparent' ? undefined : color, color: color === '#25252b' ? '#fff' : '#222' }} aria-label={color === 'transparent' ? t("Fond transparent") : t('Fond {color}', { color })} aria-pressed={o.background === color} onClick={() => update('background', color)}>{o.background === color ? <Check size={18}/> : null}</button>)}</div><ColorWheel value={o.background} onChange={color=>update('background',color)} disabled={backgroundBusy||progress>=0}/></> : null}
     {tool === 'animation' ? <><div className="segmented"><button className={o.animated ? 'selected' : ''} aria-pressed={o.animated} onClick={() => { setOptions(current => ({ ...current, animated: true, ...(!isStillSource&&duration ? normalizeTrim(duration, current.start, current.duration) : {}) })); setPackId(''); }}>{t("Animé")}</button><button className={!o.animated ? 'selected' : ''} aria-pressed={!o.animated} onClick={() => { setOptions(current => ({ ...current, animated: false, start: isStillSource?0:playhead })); setPackId(''); seekPreview(isStillSource?0:playhead); }}>{t("Image fixe")}</button></div>{o.animated&&!isStillSource ? <AnimationTimeline compact duration={duration} selection={{ start: o.start, duration: o.duration }} thumbnails={animationPreview?.thumbnails ?? []} currentTime={playhead} playing={playing && isAnimated} disabled={progress >= 0} loading={timelineLoading} onChange={changeSelection} onInteractionChange={setTimelineEditing} onSeek={seekPreview} onTogglePlay={togglePlayback}/> : null}</> : null}
@@ -374,6 +362,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
         } }}>{t("Garder seulement l’original")}</button></> : null}
    </div> : null}
    </div>
+   <div className="toolbelt" role="group" aria-label={t("Personnaliser le sticker")}>{([{ id: 'crop', label: t("Cadrer"), icon: Crop }, { id: 'text', label: t("Texte"), icon: Type }, { id: 'emoji', label: t("Émojis"), icon: Smile }, { id: 'background', label: t("Fond"), icon: Palette }, { id: 'animation', label: t("Animation"), icon: Play }, {id:'sound',label:t('Son'),icon:AudioLines}] as const).map(item => <button key={item.id} data-tool={item.id} className={tool === item.id ? 'selected' : ''} aria-pressed={tool === item.id} aria-expanded={tool === item.id} aria-controls="studio-inline-settings" onClick={() => {setTool(item.id as Tool);setPreviewExpanded(false);inspector.current?.scrollTo({top:0});if(item.id==='text')setOverlaySelection('text');if(item.id==='emoji'&&overlaySelection==='text')setOverlaySelection(null);}} disabled={disabled}><span><item.icon size={20}/></span>{item.label}</button>)}</div>
    <div className="studio-save"><button className="button primary" disabled={disabled || !draft.blob || !sound.excerptsReady || timelineEditing} onClick={save}>{progress >= 0 ? <><LoaderCircle className="spin" size={18}/>{progress} %</> : <><Check size={19}/>{t("Créer mon sticker")}<ArrowRight size={19}/></>}</button><button className="organize-shortcut" onClick={() => {setTool('organize');setPreviewExpanded(false);inspector.current?.scrollTo({top:0});}} disabled={disabled}><FolderPlus size={14}/>{packId ? packs.find(p => p.id === packId)?.name : t("Nom et pack")}<span>·</span><span>{isAnimated ? t("Animé") : t("Fixe")}</span></button></div>
   </> : null}
  </section>;

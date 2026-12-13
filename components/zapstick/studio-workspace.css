@@ -10,7 +10,7 @@ body:has(.studio-editing:not([hidden])){height:100%;overflow:hidden;overscroll-b
 .game-shell:has(.studio-editing:not([hidden])) .header-actions{gap:4px}
 .game-shell:has(.studio-editing:not([hidden])) .app-main{flex:1 1 auto;min-height:0;width:100%;max-width:620px;margin:0 auto;padding:0 8px;overflow:hidden}
 .game-shell:has(.studio-editing:not([hidden]))>.bottom-nav{display:none}
-.game-shell:has(.studio-editing:not([hidden])) .app-toast{bottom:80px;max-width:calc(100% - 24px)}
+.game-shell:has(.studio-editing:not([hidden])) .app-toast{bottom:134px;max-width:calc(100% - 24px)}
 
 .studio.studio-editing{display:flex;flex-direction:column;width:100%;height:100%;min-height:0;max-width:none;margin:0;overflow:hidden;animation:none;transform:none;isolation:isolate}
 .studio-editing .studio-preview-dock{position:relative;z-index:3;flex:0 0 auto;min-width:0;padding:0 0 7px;background:var(--paper)}
@@ -35,7 +35,9 @@ body:has(.studio-editing:not([hidden])){height:100%;overflow:hidden;overscroll-b
 .studio-editing .studio-preview-dock .inline-error{max-height:72px;overflow:auto;margin:6px 0 0;padding:7px 9px;font-size:14px;line-height:1.4}
 .studio-editing .gesture-hint{display:none}
 
-.game-shell .studio.studio-editing>.toolbelt{display:flex;flex:0 0 54px;align-items:stretch;justify-content:space-between;gap:2px;width:100%;min-width:0;height:54px;min-height:54px;margin:0;padding:2px 0 3px;border-block:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:var(--paper)}
+/* The tool rail sits under the settings, just above the main action: it never
+   moves when the preview changes size from one tool to the next. */
+.game-shell .studio.studio-editing>.toolbelt{display:flex;flex:0 0 54px;align-items:stretch;justify-content:space-between;gap:2px;width:100%;min-width:0;height:54px;min-height:54px;margin:0;padding:3px 0 2px;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:var(--paper)}
 .studio-editing>.toolbelt::-webkit-scrollbar{display:none}
 .game-shell .studio.studio-editing>.toolbelt>button{flex:1 0 44px;min-width:44px;min-height:48px;max-width:none;gap:2px;margin:0;padding:3px 1px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:12px;font-weight:600;line-height:1.15;white-space:nowrap}
 .game-shell .studio.studio-editing>.toolbelt>button>span{width:36px;height:26px;min-height:26px;border:0;border-radius:7px;background:transparent;color:inherit;box-shadow:none}
@@ -44,7 +46,7 @@ body:has(.studio-editing:not([hidden])){height:100%;overflow:hidden;overscroll-b
 .game-shell .studio.studio-editing>.toolbelt>button[data-tool=background]{--tool-color:var(--accent)}
 .game-shell .studio.studio-editing>.toolbelt>button[data-tool=animation],.game-shell .studio.studio-editing>.toolbelt>button[data-tool=sound]{--tool-color:var(--pop-coral)}
 .game-shell .studio.studio-editing>.toolbelt>button:not(.selected)>span{background:var(--tool-color);color:var(--pop-ink)}
-.game-shell .studio.studio-editing>.toolbelt>button.selected{background:var(--tool-color);color:var(--pop-ink);font-weight:750;box-shadow:inset 0 -2px 0 var(--pop-ink)}
+.game-shell .studio.studio-editing>.toolbelt>button.selected{background:var(--tool-color);color:var(--pop-ink);font-weight:750;box-shadow:inset 0 2px 0 var(--pop-ink)}
 .game-shell .studio.studio-editing>.toolbelt>button.selected>span{background:transparent;color:inherit;box-shadow:none}
 
 .studio-editing .studio-inspector{flex:1 1 auto;min-height:0;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-block:8px 24px;padding:8px 0 10px;background:var(--paper);-webkit-overflow-scrolling:touch}
@@ -73,6 +75,21 @@ body:has(.studio-editing:not([hidden])){height:100%;overflow:hidden;overscroll-b
 .studio-editing.keyboard-open .studio-preview-dock{padding-bottom:5px}
 .studio-editing.keyboard-open .stage-format{display:none}
 .studio-editing.keyboard-open .studio-inspector{padding-top:6px}
+
+/* Framing ("Cadrer"): the preview is the control. It takes the height the
+   settings do not need and becomes the largest square that fits; the area
+   around it also receives the gestures, so a second finger rarely misses.
+   On a short screen the preview keeps about a third of the height and the
+   settings scroll. The dock gives its children to the editor column, so the
+   preview itself is what shrinks. */
+.studio-editing.framing .studio-preview-dock{display:contents}
+.studio-editing.framing .studio-preview-dock>*{flex:none}
+.studio-editing.framing .studio-preview-dock>.stage-area{display:grid;place-items:center;flex:0 1000 auto;width:100%;max-height:560px;min-height:clamp(96px,30svh,260px);margin-bottom:7px;aspect-ratio:1;container-type:size;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.studio-editing.framing .studio-preview-dock>.stage-area:active{cursor:grabbing}
+.game-shell .studio.studio-editing.framing .studio-preview-dock .stage-shell{width:min(100cqw,100cqh);max-width:none;margin:0;transition:none}
+.studio-editing.framing .stage-play{right:8px;bottom:8px}
+.studio-editing.framing .stage-format{left:8px;bottom:8px}
+
 @media(max-width:359px){.game-shell .studio.studio-editing>.toolbelt>button{font-size:11px}.studio-editing .studio-reset{font-size:12px;padding-inline:5px}.studio-editing .studio-preview-dock .studio-title h1{font-size:18px}.studio-editing .studio-save{grid-template-columns:minmax(0,1fr) 88px}.studio-editing .studio-save>.button{font-size:13px;gap:4px}}
 @media(min-width:700px){.game-shell:has(.studio-editing:not([hidden])) .app-header,.game-shell:has(.studio-editing:not([hidden])) .app-main{max-width:620px}.studio-editing .studio-inspector{padding-inline:4px}}
 @media(prefers-reduced-motion:reduce){.studio-editing .stage-shell{transition:none!important}}
