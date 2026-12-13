@@ -11,6 +11,7 @@ import { useMediaUrl } from './media';
 import { usePreferences } from '@/components/preferences-provider';
 import { AnimationTimeline, GifAnimationCanvas } from './animation-timeline';
 import { ANIMATION_LIMITS, DEFAULT_ANIMATION_SECONDS, LONG_ANIMATION_SECONDS, MAX_ANIMATION_SECONDS, animationLimit, limitFor, normalizeTrim, type AnimationLimit, type TrimSelection } from '@/lib/stickers/timeline';
+import { MAX_SEEK_LEAD, followClock } from '@/lib/stickers/video-sync';
 import { createPlayhead } from '@/lib/stickers/playhead';
 import type { AnimationPreview } from '@/lib/stickers/animation-preview';
 import {TextStyleControls} from './text-style-controls';
@@ -68,7 +69,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const file = useRef<HTMLInputElement>(null), video = useRef<HTMLVideoElement>(null), alive = useRef(true), generation = useRef(0), importOperation=useRef(false);
     const stage = useRef<HTMLDivElement>(null), stageArea = useRef<HTMLDivElement>(null);
     const src = useMediaUrl(draft?.blob, draft?.src);
-    const pendingVideoSeek=useRef<number|null>(null),[timelineEditing,setTimelineEditing]=useState(false);
+    const pendingVideoSeek=useRef<number|null>(null),seekLead=useRef(0),[timelineEditing,setTimelineEditing]=useState(false);
     useEffect(()=>{pendingVideoSeek.current=null;},[src]);
     const canAnimate = !!draft && (draft.mime === 'image/gif' || draft.mime.startsWith('video/') || draft.mime==='image/webp'&&draft.kind==='animated');
     const isStillSource=!canAnimate||animationPreview?.still===true||animationPreview?.frameCount===1;
@@ -119,10 +120,25 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     },[active,!!draft,!!result]);
     useEffect(()=>{
         if(!soundLayers.length||!playing||!isAnimated||!active||result)return;
-        let frame=0,last=0;
-        const sync=(now:number)=>{const time=soundTransport.clock();if(time!==null){const v=video.current;if(v&&!v.seeking&&Math.abs(v.currentTime-time)>.09)v.currentTime=time;if(now-last>60){playhead.set(time);last=now;}}frame=requestAnimationFrame(sync);};
-        frame=requestAnimationFrame(sync);return()=>cancelAnimationFrame(frame);
-    },[soundLayers,playing,isAnimated,active,result,soundTransport.clock]);
+        let frame=0,last=0,seeking:number|null=null;
+        // The sound is the clock. The video follows it by adjusting its speed, and seeks only for a real jump: see `followClock`.
+        const sync=(now:number)=>{
+            const time=soundTransport.clock();
+            if(time!==null){
+                const v=video.current;
+                if(v&&!v.seeking){
+                    if(seeking!==null){seekLead.current=Math.min(MAX_SEEK_LEAD,Math.max(0,(now-seeking)/1000));seeking=null;}
+                    const step=followClock(v.currentTime,time,{start:previewStart,length:outputDuration,lead:seekLead.current});
+                    if(step.seek!==null){seeking=now;v.currentTime=step.seek;}
+                    if(v.playbackRate!==step.rate)v.playbackRate=step.rate;
+                }
+                if(now-last>60){playhead.set(time);last=now;}
+            }
+            frame=requestAnimationFrame(sync);
+        };
+        frame=requestAnimationFrame(sync);
+        return()=>{cancelAnimationFrame(frame);const v=video.current;if(v&&v.playbackRate!==1)v.playbackRate=1;};
+    },[soundLayers,playing,isAnimated,active,result,soundTransport.clock,previewStart,outputDuration,playhead]);
     useEffect(() => { const v = video.current; if (!v)
         return; if (active && playing && isAnimated && !result)
         v.play().catch(() => { });
@@ -338,7 +354,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
      {draft.mime.startsWith('video/') ? <video ref={video} className="stage-media" src={src} aria-label={draft.name} muted playsInline autoPlay={active && playing && isAnimated} preload="auto" onLoadedMetadata={e => { const d = e.currentTarget.duration; if (!Number.isFinite(d) || d <= 0) {
             setError(t("Cette vidéo ne peut pas être lue."));
             return;
-        } setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration, animationLimit(p.limit)) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
+        } setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration, animationLimit(p.limit)) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && soundTransport.clock()===null && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
             e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)playhead.set(e.currentTarget.currentTime); }} onSeeked={flushPreviewSeek} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => setError(t("Vidéo illisible dans ce navigateur."))}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={playhead.set} onError={reason => setError(message(reason))} label={draft.name}/> : <img className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} onError={() => setError(t("Cette image ne peut pas être lue."))}/>}
      <div className="studio-overlays"><OverlayStage {...overlayControls} interactive={!framingMode} onSelect={id=>{setOverlaySelection(id);if(id)setTool(id==='text'?'text':'emoji');}}/></div>
      {framingMode ? <FrameGuides frame={frame} guides={framing.guides} active={framing.active} hint={!framing.touched}/> : null}
