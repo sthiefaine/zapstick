@@ -68,7 +68,7 @@ async function removeBackground(blob:Blob,kind:'image'|'animated',{signal,onProg
 }
 /** No worker, model request or ONNX runtime is loaded until an explicit call. */
 export async function removeImageBackground(blob:Blob,options:BackgroundRemovalOptions={}):Promise<Blob>{return removeBackground(blob,'image',options);}
-/** Input: prepared512×512 WebP,0.25–9seconds. Output: genuine animated WebP with
+/** Input: prepared512×512 WebP,0.25–10seconds. Output: genuine animated WebP with
  * continuous alpha, original loop/duration and at most48 inference frames. */
 export async function removeAnimatedBackground(blob:Blob,options:BackgroundRemovalOptions={}):Promise<Blob>{return removeBackground(blob,'animated',options);}
 /** Stop work first, so an in-flight download cannot repopulate the cache after erasure. */

@@ -14,7 +14,7 @@ function loadTS(file) {
  const require = specifier => specifier.startsWith('.') ? loadTS(path.resolve(path.dirname(absolute), specifier + (path.extname(specifier) ? '' : '.ts'))) : nodeRequire(specifier);
  new Function('require', 'module', 'exports', code)(require, module, module.exports); return module.exports;
 }
-const { normalizeTrim, moveTrimHandle, gifFrameTimings, frameIndexAt, formatTimelineTime, animationLimit, limitFor, ANIMATION_LIMITS, DEFAULT_ANIMATION_SECONDS, LONG_ANIMATION_SECONDS, MAX_ANIMATION_SECONDS } = loadTS('lib/stickers/timeline.ts');
+const { normalizeTrim, moveTrimHandle, gifFrameTimings, frameIndexAt, formatTimelineTime, animationLimit, limitFor, limitsFor, ANIMATION_LIMITS, DEFAULT_ANIMATION_SECONDS, MAX_ANIMATION_SECONDS } = loadTS('lib/stickers/timeline.ts');
 test('trim bounds respect media duration, the six-second maximum and very short GIFs', () => {
  assert.deepEqual(normalizeTrim(20, 0, 99), { start: 0, duration: 6 });
  assert.deepEqual(normalizeTrim(20, 19, 3), { start: 17, duration: 3 });
@@ -35,21 +35,27 @@ test('both trim handles can travel across long media without inverting or exceed
  assert.deepEqual(moveTrimHandle(20, { start: 0, duration: 3 }, 'end', 12), { start: 6, duration: 6 });
  assert.deepEqual(moveTrimHandle(20, { start: 8, duration: 6 }, 'start', 0), { start: 0, duration: 6 });
 });
-test('six seconds is the default; nine only when the long format is asked for', () => {
- assert.deepEqual([...ANIMATION_LIMITS], [6, 9]); assert.equal(DEFAULT_ANIMATION_SECONDS, 6); assert.equal(LONG_ANIMATION_SECONDS, 9); assert.equal(MAX_ANIMATION_SECONDS, 9);
- for (const value of [undefined, null, 6, 0, 7, 12, '9', NaN, Infinity]) assert.equal(animationLimit(value), 6, String(value));
- assert.equal(animationLimit(9), 9);
- // A saved sticker opens under the shortest limit that holds it.
+test('six seconds is the default; eight or ten only when a longer format is asked for', () => {
+ assert.deepEqual([...ANIMATION_LIMITS], [6, 8, 10]); assert.equal(DEFAULT_ANIMATION_SECONDS, 6); assert.equal(MAX_ANIMATION_SECONDS, 10);
+ for (const value of [undefined, null, 6, 0, 7, 9, 12, '8', '10', NaN, Infinity]) assert.equal(animationLimit(value), 6, String(value));
+ assert.equal(animationLimit(8), 8); assert.equal(animationLimit(10), 10);
+ // A saved sticker opens under the shortest limit that holds it; one made at nine seconds opens under ten.
  for (const duration of [undefined, NaN, 0, 3, 6, 6.1]) assert.equal(limitFor(duration), 6, String(duration));
- for (const duration of [6.11, 7.5, 9, 9.1]) assert.equal(limitFor(duration), 9, String(duration));
- assert.deepEqual(normalizeTrim(20, 0, 99, 9), { start: 0, duration: 9 });
- assert.deepEqual(normalizeTrim(20, 15, 9, 9), { start: 11, duration: 9 });
- assert.deepEqual(normalizeTrim(7.5, 2, 9, 9), { start: 0, duration: 7.5 });
- // Coming back to six seconds keeps the beginning of the selection.
- assert.deepEqual(normalizeTrim(20, 4, 9, 6), { start: 4, duration: 6 });
- assert.deepEqual(moveTrimHandle(20, { start: 0, duration: 3 }, 'end', 15, 9), { start: 6, duration: 9 });
- assert.deepEqual(moveTrimHandle(20, { start: 10, duration: 9 }, 'start', 0, 9), { start: 0, duration: 9 });
- for (const limit of [6, 9]) for (const total of [.02, 3, 6, 9, 20, 120]) for (const edge of ['start', 'end']) for (const value of [-100, 0, total / 2, total, total + 100, NaN]) {
+ for (const duration of [6.11, 7.5, 8, 8.1]) assert.equal(limitFor(duration), 8, String(duration));
+ for (const duration of [8.11, 9, 10, 10.1, 30]) assert.equal(limitFor(duration), 10, String(duration));
+ // Only the limits that let a source run longer are offered.
+ assert.deepEqual(limitsFor(5), [6]); assert.deepEqual(limitsFor(6), [6]); assert.deepEqual(limitsFor(7), [6, 8]); assert.deepEqual(limitsFor(8), [6, 8]);
+ assert.deepEqual(limitsFor(9), [6, 8, 10]); assert.deepEqual(limitsFor(60), [6, 8, 10]);
+ assert.deepEqual(normalizeTrim(20, 0, 99, 10), { start: 0, duration: 10 });
+ assert.deepEqual(normalizeTrim(20, 15, 10, 10), { start: 10, duration: 10 });
+ assert.deepEqual(normalizeTrim(20, 0, 99, 8), { start: 0, duration: 8 });
+ assert.deepEqual(normalizeTrim(7.5, 2, 10, 10), { start: 0, duration: 7.5 });
+ // Coming back to a shorter format keeps the beginning of the selection.
+ assert.deepEqual(normalizeTrim(20, 4, 10, 6), { start: 4, duration: 6 });
+ assert.deepEqual(normalizeTrim(20, 4, 10, 8), { start: 4, duration: 8 });
+ assert.deepEqual(moveTrimHandle(20, { start: 0, duration: 3 }, 'end', 15, 10), { start: 5, duration: 10 });
+ assert.deepEqual(moveTrimHandle(20, { start: 10, duration: 10 }, 'start', 0, 10), { start: 0, duration: 10 });
+ for (const limit of [6, 8, 10]) for (const total of [.02, 3, 6, 9, 20, 120]) for (const edge of ['start', 'end']) for (const value of [-100, 0, total / 2, total, total + 100, NaN]) {
   const result = moveTrimHandle(total, { start: total / 3, duration: 8 }, edge, value, limit);
   assert.ok(result.start >= 0 && result.duration > 0 && result.duration <= limit + 1e-10 && result.start + result.duration <= total + 1e-10, JSON.stringify({ limit, total, edge, value, result }));
  }

@@ -68,11 +68,13 @@ test('WebP conversion trims the selected moments, preserves transparency and fin
   assert.equal(fixed.animated,false);assert.ok(fixed.blob.size<=100*1024);assert.equal(info.width,512);assert.equal(pixel(data,512,400,40)[3],0);assert.ok(pixel(data,512,40,400)[1]>180);assert.equal(env.live,0);assert.ok(env.surfaces.every(surface=>surface.width===0));
  }finally{env.restore();}
 });
-test('animated WebP export caps a long selection at six seconds, or nine when the long format is asked for',async()=>{
+test('animated WebP export caps a long selection at six seconds, or eight or ten when a longer format is asked for',async()=>{
  const env=browserRaster();try{
   const total=async options=>{const result=await convert(await fixture(3000),{...defaults,duration:50,...options},()=>{}),animation=parseWebpAnimation(new Uint8Array(await result.blob.arrayBuffer()));assert.ok(result.blob.size<=500*1024);assert.ok(animation.frames.length>=2&&animation.frames.length<=108);return animation.frames.reduce((sum,frame)=>sum+frame.durationMs,0);};
-  assert.equal(await total({}),6000);assert.equal(await total({limit:9}),9000);
-  // Nothing but the two known limits is honoured.
+  // The source lasts nine seconds: under the ten-second limit it is kept whole.
+  assert.equal(await total({}),6000);assert.equal(await total({limit:8}),8000);assert.equal(await total({limit:10}),9000);
+  // Nothing but the known limits is honoured.
+  assert.equal(await total({limit:9}),6000);assert.equal(await total({limit:12}),6000);
   assert.equal(await total({limit:30}),6000);assert.equal(await total({limit:7.5}),6000);
  }finally{env.restore();}
 });

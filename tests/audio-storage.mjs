@@ -126,7 +126,7 @@ test('raw one- and two-second clips retain their zero and delayed timeline posit
 });
 
 test('negative timeline offsets and both bounds of the long format remain editable metadata',async()=>{
- for(const offsets of [[-1.25,0],[-6,6],[-9,9]]){
+ for(const offsets of [[-1.25,0],[-6,6],[-10,10]]){
   const value=layeredCollection();value.stickers[0].soundLayers.forEach((layer,index)=>{layer.offset=offsets[index];});
   await store.saveCollection(value);const loaded=await store.loadCollection();
   assert.deepEqual(loaded.stickers[0].soundLayers.map(layer=>layer.offset),offsets);
@@ -135,9 +135,9 @@ test('negative timeline offsets and both bounds of the long format remain editab
  }
 });
 
-test('layer offsets reject non-finite values, invalid types and values outside minus-nine to nine',async()=>{
+test('layer offsets reject non-finite values, invalid types and values outside minus-ten to ten',async()=>{
  const data=await backupData(layeredCollection());
- for(const offset of [-9.01,9.01,NaN,Infinity,-Infinity,null,'0',{}]){
+ for(const offset of [-10.01,10.01,NaN,Infinity,-Infinity,null,'0',{}]){
   const value=layeredCollection();value.stickers[0].soundLayers[1].offset=offset;
   await assert.rejects(store.saveCollection(value),/Son enregistré/);
   await assert.rejects(store.createBackup(value),/Son enregistré/);
@@ -187,7 +187,7 @@ test('layer arrays reject missing mixes, a third track, empty slots and invalid 
  const corrupt=layeredCollection();corrupt.stickers[0].soundLayers[1].blob=new Blob(['bad wave'],{type:'audio/wav'});
  await assert.rejects(store.saveCollection(corrupt),/WAV/);
  await assert.rejects(store.createBackup(corrupt),/WAV/);
- const tooLong=layeredCollection();tooLong.stickers[0].soundLayers[0]={blob:new Blob([wav({duration:9.05})],{type:'audio/wav'}),duration:9.05,name:'Too long'};
+ const tooLong=layeredCollection();tooLong.stickers[0].soundLayers[0]={blob:new Blob([wav({duration:10.05})],{type:'audio/wav'}),duration:10.05,name:'Too long'};
  await assert.rejects(store.saveCollection(tooLong),/Son enregistré/);
  assert.equal(Object.hasOwn((await store.loadCollection()).stickers[0],'soundLayers'),false);
  const data=await backupData(good),base=structuredClone(data);
@@ -225,11 +225,11 @@ test('PCM headers, payload boundaries, block sizes and measured duration are val
 
 test('sound metadata and byte limits are enforced for saving and restoring',async()=>{
  const good=collection().stickers[0].sound;
- for(const overrides of [{duration:0},{duration:-1},{duration:NaN},{duration:Infinity},{duration:9.2},{name:'x'.repeat(121)},{name:'bad\u0000name'},{blob:new Blob([wav()],{type:'audio/mpeg'})}])await assert.rejects(store.saveCollection(collection({...good,...overrides})),/Son enregistré/);
+ for(const overrides of [{duration:0},{duration:-1},{duration:NaN},{duration:Infinity},{duration:10.2},{name:'x'.repeat(121)},{name:'bad\u0000name'},{blob:new Blob([wav()],{type:'audio/mpeg'})}])await assert.rejects(store.saveCollection(collection({...good,...overrides})),/Son enregistré/);
  await assert.rejects(store.saveCollection(collection({...good,blob:new Blob([new Uint8Array(store.MAX_SAVED_AUDIO_BYTES+1)],{type:'audio/wav'})})),/2,4 Mo/);
- await assert.rejects(store.createBackup(collection({...good,duration:9.2})),/Son enregistré/);
+ await assert.rejects(store.createBackup(collection({...good,duration:10.2})),/Son enregistré/);
  const data=await backupData();
- for(const overrides of [{mime:'audio/mpeg'},{duration:null},{duration:0},{duration:9.2},{name:'x'.repeat(121)},{data:'data:audio/mpeg;base64,AAAA'},{data:'data:audio/wav;base64,not base64'},{data:'https://example.com/sound.wav'}]){
+ for(const overrides of [{mime:'audio/mpeg'},{duration:null},{duration:0},{duration:10.2},{name:'x'.repeat(121)},{data:'data:audio/mpeg;base64,AAAA'},{data:'data:audio/wav;base64,not base64'},{data:'https://example.com/sound.wav'}]){
   const input=structuredClone(data);Object.assign(input.stickers[0].sound,overrides);await assert.rejects(store.restore(backupFile(input)),/Son enregistré|WAV/);
  }
  const malformed=structuredClone(data),bytes=wav();new DataView(bytes.buffer).setUint32(40,3,true);malformed.stickers[0].sound.data=`data:audio/wav;base64,${Buffer.from(bytes).toString('base64')}`;

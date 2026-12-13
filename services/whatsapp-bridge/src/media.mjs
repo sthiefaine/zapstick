@@ -7,9 +7,9 @@ export const MEDIA_LIMITS = Object.freeze({
   staticBytes: 100 * 1024,
   animatedBytes: 500 * 1024,
   soundBytes: Math.ceil(2.4 * 1024 * 1024),
-  // What the app may send or receive: its long format is nine seconds.
-  seconds: 9,
-  soundSeconds: 9.1,
+  // What the app may send or receive: its longest format is ten seconds, WhatsApp's own limit.
+  seconds: 10,
+  soundSeconds: 10.1,
   // What the bot builds itself in a conversation stays at six.
   createSeconds: 6,
   frames: 750,

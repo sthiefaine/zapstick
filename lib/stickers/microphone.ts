@@ -1,8 +1,8 @@
 import { registerAudioWork } from './audio';
 
 export type MicrophoneState = 'idle' | 'waiting' | 'recording';
-type Callbacks = { onState?: (state: MicrophoneState) => void; onElapsed?: (seconds: number) => void; /** Longest recording, in seconds: six unless the edit allows the long format. */ seconds?: number };
-const DEFAULT_SECONDS = 6, MAX_SECONDS = 9;
+type Callbacks = { onState?: (state: MicrophoneState) => void; onElapsed?: (seconds: number) => void; /** Longest recording, in seconds: six unless the edit allows a longer format. */ seconds?: number };
+const DEFAULT_SECONDS = 6, MAX_SECONDS = 10;
 export type MicrophoneSession = { record: (signal?: AbortSignal) => Promise<Blob>; stop: () => void; cancel: () => void };
 const abortError = () => new DOMException('Aborted', 'AbortError');
 function microphoneError(error: unknown): Error {

@@ -30,7 +30,7 @@ test('audio window maps positive delays, negative clipping and source trim onto 
  assert.equal(plan({ offset: 9 }).count, 0);
  assert.equal(plan({ start: 8 }).count, 0);
  assert.equal(plan({ start: 7 }).count, 10);
- assert.equal(plan({}, 99).length, 90);
+ assert.equal(plan({}, 99).length, 100);
  assert.equal(plan({}, 1.23456, 48000 * 3, 48000).length, Math.round(1.23456 * 48000));
  assert.throws(() => plan({}, NaN), /durée audio/);
  assert.throws(() => plan({}, 0), /durée audio/);
@@ -54,8 +54,8 @@ test('sequence arrangement splits a full first clip, preserves chosen short clip
  assert.equal(second.offset, 2.2); assert.equal(second.start, 1); assert.equal(second.duration, .7);
  const [negative, next] = audio.arrangeAudioSequence({...recipe, start: .5, offset: -2}, recipe, 3, 2, 9);
  assert.equal(negative.offset, 0); assert.equal(negative.duration, 1.5); assert.equal(next.offset, 1.5); assert.equal(next.duration, 1.5);
- for (const length of [.001, .04, .08, .1, .7, 3, 6, 9]) for (const offset of [-2, 0, .02, length, length + 3]) {
-  const [a, b] = audio.arrangeAudioSequence({...recipe, offset}, recipe, length, 8, 8), end = Math.min(9, length);
+ for (const length of [.001, .04, .08, .1, .7, 3, 6, 10]) for (const offset of [-2, 0, .02, length, length + 3]) {
+  const [a, b] = audio.arrangeAudioSequence({...recipe, offset}, recipe, length, 8, 8), end = Math.min(10, length);
   assert.ok(a.offset >= 0 && a.duration > 0 && b.duration > 0);
   assert.equal(b.offset, a.offset + a.duration);
   assert.ok(b.offset + b.duration <= end + 1e-10);
@@ -138,8 +138,8 @@ test('sample rendering preserves silence gaps, fades only audible boundaries and
   assert.ok(Math.abs(clipped.getChannelData(0)[800] - .4) < .00001);
   const silent = audio.renderAudio(track, { start: 0, offset: 10, volume: 1 }, .5);
   assert.ok(silent.getChannelData(0).every(sample => sample === 0));
-  assert.equal(audio.renderAudio(track, audio.defaultAudioRecipe, 9).length, 72000);
-  assert.equal(audio.renderAudio(track, audio.defaultAudioRecipe, 14).length, 72000);
+  assert.equal(audio.renderAudio(track, audio.defaultAudioRecipe, 10).length, 80000);
+  assert.equal(audio.renderAudio(track, audio.defaultAudioRecipe, 14).length, 80000);
  } finally { globalThis.AudioBuffer = previous; }
 });
 test('two independently trimmed and shifted layers share the 48 kHz output grid', () => {
@@ -201,7 +201,7 @@ test('mixing keeps short tails silent, caps duration and rejects unsupported lay
  try {
   const track = source(new Float32Array(400).fill(.3), 8000), layer = {track, recipe: audio.defaultAudioRecipe};
   const mixed = audio.renderAudioMix([layer], 14);
-  assert.equal(mixed.length, 432000); assert.equal(mixed.duration, 9);
+  assert.equal(mixed.length, 480000); assert.equal(mixed.duration, 10);
   assert.equal(audio.renderAudioMix([layer], 6).duration, 6);
   assert.ok(mixed.getChannelData(0).subarray(2400).every(sample => sample === 0));
   assert.ok(audio.renderAudioMix([], .25).getChannelData(0).every(sample => sample === 0));
@@ -217,8 +217,8 @@ test('WAV output has correct stereo interleaving, lengths and signed PCM clippin
  assert.equal(Buffer.from(bytes).subarray(0, 4).toString(), 'RIFF'); assert.equal(Buffer.from(bytes).subarray(8, 12).toString(), 'WAVE');
  assert.equal(view.getUint32(4, true), 52); assert.equal(view.getUint16(22, true), 2); assert.equal(view.getUint32(24, true), 8000); assert.equal(view.getUint32(28, true), 32000); assert.equal(view.getUint32(40, true), 16);
  assert.deepEqual(Array.from({ length: 8 }, (_, i) => view.getInt16(44 + i * 2, true)), [0, 32767, 16384, -16384, -32768, 0, 32767, -32768]);
- assert.throws(() => audio.encodeWav(source(new Float32Array(72001), 8000).buffer), /durée audio/);
- assert.equal(audio.encodeWav(source(new Float32Array(72000), 8000).buffer).type, 'audio/wav');
+ assert.throws(() => audio.encodeWav(source(new Float32Array(80001), 8000).buffer), /durée audio/);
+ assert.equal(audio.encodeWav(source(new Float32Array(80000), 8000).buffer).type, 'audio/wav');
 });
 test('waveform keeps short impulses and combines stereo without normalizing quiet audio', () => {
  const buffer = source([0, .1, .6, 0, 0, 0, 0, 0], 8000, 2).buffer; buffer.data[1][7] = -.8;

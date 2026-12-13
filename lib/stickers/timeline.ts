@@ -1,15 +1,21 @@
-/** A sticker lasts six seconds at most, or nine once its author asks for the
- * long format. Nothing longer is ever rendered, saved or sent. */
-export const DEFAULT_ANIMATION_SECONDS = 6, LONG_ANIMATION_SECONDS = 9, MAX_ANIMATION_SECONDS = LONG_ANIMATION_SECONDS;
-export const ANIMATION_LIMITS = [DEFAULT_ANIMATION_SECONDS, LONG_ANIMATION_SECONDS] as const;
+/** A sticker lasts six seconds unless its author asks for more: eight, or ten,
+ * the longest animation WhatsApp accepts. Nothing longer is ever rendered,
+ * saved or sent. */
+export const DEFAULT_ANIMATION_SECONDS = 6, MAX_ANIMATION_SECONDS = 10;
+export const ANIMATION_LIMITS = [DEFAULT_ANIMATION_SECONDS, 8, MAX_ANIMATION_SECONDS] as const;
 export type AnimationLimit = typeof ANIMATION_LIMITS[number];
-/** The limit an edit runs under: the long one only when it was asked for. */
+/** The limit an edit runs under: a longer one only when it was asked for. */
 export function animationLimit(value: unknown): AnimationLimit {
- return value === LONG_ANIMATION_SECONDS ? LONG_ANIMATION_SECONDS : DEFAULT_ANIMATION_SECONDS;
+ return ANIMATION_LIMITS.find(limit => limit === value) ?? DEFAULT_ANIMATION_SECONDS;
 }
 /** The shortest limit that holds an existing duration, when a saved sticker is edited again. */
 export function limitFor(duration: number | undefined): AnimationLimit {
- return Number.isFinite(duration) && duration! > DEFAULT_ANIMATION_SECONDS + .1 ? LONG_ANIMATION_SECONDS : DEFAULT_ANIMATION_SECONDS;
+ if (!Number.isFinite(duration)) return DEFAULT_ANIMATION_SECONDS;
+ return ANIMATION_LIMITS.find(limit => duration! <= limit + .1) ?? MAX_ANIMATION_SECONDS;
+}
+/** The limits worth offering for a source of that length: one that would not let it run any longer is left out. */
+export function limitsFor(duration: number): AnimationLimit[] {
+ return ANIMATION_LIMITS.filter((_, index) => index === 0 || duration > ANIMATION_LIMITS[index - 1] + .05);
 }
 export type TrimSelection = { start: number; duration: number };
 const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback;

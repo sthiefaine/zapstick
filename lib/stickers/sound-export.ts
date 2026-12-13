@@ -4,7 +4,7 @@ import {registerAudioWork} from './audio';
 export const SOUND_EXPORT_MESSAGES = {
   unsupported: 'L’export vidéo avec son nécessite un navigateur récent. Essaie Chrome ou Edge à jour.',
   invalid: 'Cette animation est illisible. Essaie un autre média.',
-  audio: 'Le son doit durer entre 0 et 9 secondes.',
+  audio: 'Le son doit durer entre 0 et 10 secondes.',
   large: 'Cette animation est trop volumineuse pour l’export avec son.',
   encode: 'Impossible de préparer la vidéo avec son. Essaie un autre navigateur.',
   timeout: 'La préparation de la vidéo prend trop de temps. Réessaie.',
@@ -25,7 +25,7 @@ export type SoundVideoOptions = {
   background?: string;
 };
 export type SoundVideo = {blob: Blob; extension: 'mp4' | 'webm'};
-const MAX_SECONDS = 9;
+const MAX_SECONDS = 10;
 const TIMEOUT_MS = 90_000;
 let active = false;
 

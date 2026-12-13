@@ -118,7 +118,7 @@ export function createWhatsAppBridgeHandler({env = () => process.env, fetchImpl 
         const visual = reverseMedia(value.visual, 'image/webp', 1024 * 1024);
         let sound;
         if (value.sound !== undefined) {
-          if (value.kind !== 'animated' || !Number.isFinite(value.sound?.duration) || value.sound.duration <= 0 || value.sound.duration > 9.1) throw new Error('Invalid imported sound.');
+          if (value.kind !== 'animated' || !Number.isFinite(value.sound?.duration) || value.sound.duration <= 0 || value.sound.duration > 10.1) throw new Error('Invalid imported sound.');
           sound = {...reverseMedia(value.sound, 'audio/wav', Math.ceil(2.4 * 1024 * 1024)), duration: value.sound.duration};
         }
         return json({version: 1, kind: value.kind, expiresAt: value.expiresAt, visual, ...(sound ? {sound} : {})});

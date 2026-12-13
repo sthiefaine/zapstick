@@ -72,7 +72,7 @@ export {muxWebp} from './webp-mux';
 export async function convert(blob:Blob,o:EditOptions,onProgress:(n:number)=>void,signal?:AbortSignal):Promise<{blob:Blob;animated:boolean}>{
  checkSignal(signal);const controller=new AbortController(),relay=()=>controller.abort(signal?.reason);signal?.addEventListener('abort',relay,{once:true});
  // A long sticker has half as many frames again to read and encode.
- const timer=setTimeout(()=>controller.abort(new Error('La préparation de l’animation prend trop de temps. Essaie un média plus court.')),o.duration>DEFAULT_ANIMATION_SECONDS?135000:90000),operation=controller.signal;
+ const timer=setTimeout(()=>controller.abort(new Error('La préparation de l’animation prend trop de temps. Essaie un média plus court.')),Math.round(90000*Math.max(1,Math.min(animationLimit(o.limit),Number.isFinite(o.duration)?o.duration:0)/DEFAULT_ANIMATION_SECONDS))),operation=controller.signal;
  const url=URL.createObjectURL(blob),c=canvas();
  let video:HTMLVideoElement|undefined,preview:AnimationPreview|undefined,frame:HTMLCanvasElement|undefined;
  try{
