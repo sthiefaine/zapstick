@@ -36,10 +36,14 @@ body:has(.studio-editing:not([hidden])){height:100%;overflow:hidden;overscroll-b
 .studio-editing .gesture-hint{display:none}
 
 /* The tool rail sits under the settings, just above the main action: it never
-   moves when the preview changes size from one tool to the next. */
-.game-shell .studio.studio-editing>.toolbelt{display:flex;flex:0 0 54px;align-items:stretch;justify-content:space-between;gap:2px;width:100%;min-width:0;height:54px;min-height:54px;margin:0;padding:3px 0 2px;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:var(--paper)}
+   moves when the preview changes size from one tool to the next. Its columns
+   are equal while every label fits; a longer label ("Hintergrund", "Анимация")
+   takes the width it needs from the others, so no label leaves its button.
+   Under 360px the labels drop to 10px and the gap closes to keep six tools
+   of at least 44px on one row. */
+.game-shell .studio.studio-editing>.toolbelt{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min-content,1fr);flex:0 0 54px;align-items:stretch;gap:2px;width:100%;min-width:0;height:54px;min-height:54px;margin:0;padding:3px 0 2px;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:var(--paper)}
 .studio-editing>.toolbelt::-webkit-scrollbar{display:none}
-.game-shell .studio.studio-editing>.toolbelt>button{flex:1 0 44px;min-width:44px;min-height:48px;max-width:none;gap:2px;margin:0;padding:3px 1px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:12px;font-weight:600;line-height:1.15;white-space:nowrap}
+.game-shell .studio.studio-editing>.toolbelt>button{min-width:44px;min-height:48px;max-width:none;gap:2px;margin:0;padding:3px 1px;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:12px;font-weight:600;line-height:1.15;white-space:nowrap}
 .game-shell .studio.studio-editing>.toolbelt>button>span{width:36px;height:26px;min-height:26px;border:0;border-radius:7px;background:transparent;color:inherit;box-shadow:none}
 .game-shell .studio.studio-editing>.toolbelt>button{--tool-color:var(--pop-blue)}
 .game-shell .studio.studio-editing>.toolbelt>button[data-tool=emoji]{--tool-color:var(--pop-yellow)}
@@ -90,7 +94,7 @@ body:has(.studio-editing:not([hidden])){height:100%;overflow:hidden;overscroll-b
 .studio-editing.framing .stage-play{right:8px;bottom:8px}
 .studio-editing.framing .stage-format{left:8px;bottom:8px}
 
-@media(max-width:359px){.game-shell .studio.studio-editing>.toolbelt>button{font-size:11px}.studio-editing .studio-reset{font-size:12px;padding-inline:5px}.studio-editing .studio-preview-dock .studio-title h1{font-size:18px}.studio-editing .studio-save{grid-template-columns:minmax(0,1fr) 88px}.studio-editing .studio-save>.button{font-size:13px;gap:4px}}
+@media(max-width:359px){.game-shell .studio.studio-editing>.toolbelt{gap:0}.game-shell .studio.studio-editing>.toolbelt>button{font-size:10px}.studio-editing .studio-reset{font-size:12px;padding-inline:5px}.studio-editing .studio-preview-dock .studio-title h1{font-size:18px}.studio-editing .studio-save{grid-template-columns:minmax(0,1fr) 88px}.studio-editing .studio-save>.button{font-size:13px;gap:4px}}
 @media(min-width:700px){.game-shell:has(.studio-editing:not([hidden])) .app-header,.game-shell:has(.studio-editing:not([hidden])) .app-main{max-width:620px}.studio-editing .studio-inspector{padding-inline:4px}}
 @media(prefers-reduced-motion:reduce){.studio-editing .stage-shell{transition:none!important}}
 [data-reduced-motion=true] .studio-editing .stage-shell{transition:none!important}
