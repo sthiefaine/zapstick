@@ -34,7 +34,7 @@ services:
       WHATSAPP_DATA_DIR: /data/transfers
       WHATSAPP_AUTH_DIR: /data/auth
     volumes:
-      - whatsapp-auth-v2:/data/auth
+      - whatsapp-auth:/data/auth
       - whatsapp-transfers:/data/transfers
     # No ports, domain, public router or connection to another resource's
     # predefined network. The project network permits outbound WhatsApp access.
@@ -61,9 +61,7 @@ services:
 volumes:
   # extends imports the service's mounts, not the top-level volume declarations.
   zapstick-sync:
-  # Blank session storage after the linked device was revoked. The previous
-  # whatsapp-auth volume is no longer mounted; Compose does not delete it.
-  whatsapp-auth-v2:
+  whatsapp-auth:
   # Exclude this entire volume from backups and host snapshots. This comment
   # does not configure the backup tool: the operator must verify its exclusions.
   whatsapp-transfers:
