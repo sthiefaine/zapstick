@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
-import {setTimeout as sleep} from 'node:timers/promises';
+import {setTimeout as timerSleep} from 'node:timers/promises';
 import { openAuthStore } from './auth.mjs';
 import { withSoundSticker, installSoundStickerDecoder, incomingStickerAudio } from './sound-adapter.mjs';
 import {downloadIncomingMedia} from './incoming-media.mjs';
@@ -83,9 +83,12 @@ export function parseReverseMessage(message, connectedAt = 0) {
 }
 
 /** No network access is made until connect() is explicitly called. A regular
- * service never displays a QR; only pair.mjs opts into an interactive callback. */
+ * service never displays a QR; only pair.mjs opts into an interactive callback.
+ * `clock` and `sleep` are the time base of the connection and send pacing. The
+ * service never passes them; tests do, to run the same delays in simulated time. */
 export function createWhatsAppTransport({
   authDir, authKey, expectedNumber, soundEnabled = false, onClaim = async () => {}, onReceipt = async () => {}, onInbound = () => {},
+  clock = Date.now, sleep = timerSleep,
   allowPairing = false, onQr, onState = noop, onDiagnostic = noop, paused = false,
   loadBaileys = loadBaileysPrivately, authStoreFactory = openAuthStore,
   reconnect = true, connectionTimeoutMs = 45_000
@@ -162,7 +165,7 @@ export function createWhatsAppTransport({
     if (!baileys) { baileys = await loadBaileys(); installSoundStickerDecoder(baileys.proto); }
     if (stopped) return;
     if (!store) store = authStoreFactory({ authDir, authKey, initAuthCreds: baileys.initAuthCreds, BufferJSON: baileys.BufferJSON, proto: baileys.proto });
-    if (!safety) safety = new TransportSafety({read: () => store.readSafetyState?.(), write: value => store.saveSafetyState?.(value), onEvent: onDiagnostic});
+    if (!safety) safety = new TransportSafety({read: () => store.readSafetyState?.(), write: value => store.saveSafetyState?.(value), clock, onEvent: onDiagnostic});
     if (paused) safety.pause('operator');
     if (safety.isPaused() && safety.status().paused?.reason !== 'unstable_connection') { setState('paused'); return; }
     // QR-linked sessions persist `me`; Baileys' `registered` flag can remain
@@ -276,14 +279,14 @@ export function createWhatsAppTransport({
   }
 
   async function reserveRelay(target, signal) {
-    const started = Date.now();
+    const started = clock();
     const abort = signal ? AbortSignal.any([signal, waiting.signal]) : waiting.signal;
     for (;;) {
       if (abort.aborted) throw failure('expired', 'WhatsApp send was cancelled.');
       if (stopped || state !== 'connected' || socket !== target || !safety || safety.isPaused()) throw failure('unavailable', 'WhatsApp is not connected.');
       const wait = safety.sendDelay();
       if (!wait) { safety.recordSend(); return; }
-      if (Date.now() - started + wait > 15_000) {
+      if (clock() - started + wait > 15_000) {
         safety.report('local_rate_limited');
         throw failure('unavailable', 'WhatsApp sending budget is busy.');
       }

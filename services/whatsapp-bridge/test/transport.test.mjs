@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import * as sdk from '@whiskeysockets/baileys';
 import { createWhatsAppTransport, parseClaimMessage } from '../src/transport.mjs';
+import { OUTBOUND_LIMITS } from '../src/transport-safety.mjs';
 import { embeddedAudioBytes, withSoundSticker } from '../src/sound-adapter.mjs';
 
 const code = randomBytes(16).toString('base64url');
@@ -14,7 +15,25 @@ const jid = '33000000001@lid';
 const message = (overrides = {}) => ({ key: { id: 'incoming-test-id', remoteJid: jid, fromMe: false }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: `ZAP ${code}` }, ...overrides });
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
+/** Simulated time for the transport's pacing. A sleep moves the clock forward
+ * by the requested delay instead of holding the test for it, so every wait the
+ * production code asks for still happens, and is recorded in `sleeps`. */
+function simulatedTime() {
+  let now = Date.now();
+  const sleeps = [];
+  return { sleeps, clock: () => now, advance(ms) { now += ms; },
+    async sleep(ms, value, { signal } = {}) {
+      signal?.throwIfAborted();
+      sleeps.push(ms); now += ms;
+      await turn();
+      signal?.throwIfAborted();
+      return value;
+    } };
+}
+
+/** `realTime` keeps the transport's own clock and timer, as the service runs it. */
 async function fixture(t, options = {}) {
+  const time = simulatedTime();
   const directory = await mkdtemp(join(tmpdir(), 'zapstick-transport-test-'));
   const webpPath = join(directory, 'visual.webp'), oggPath = join(directory, 'sound.ogg');
   await writeFile(webpPath, Buffer.from('RIFFfixture-WEBP'));
@@ -46,14 +65,15 @@ async function fixture(t, options = {}) {
     }
   };
   const transport = createWhatsAppTransport({ authDir: directory, authKey: randomBytes(32), onClaim: claim => { claims.push(claim); }, onReceipt: receipt => { receipts.push(receipt); }, soundEnabled: true, reconnect: false,
-    loadBaileys: async () => fake, authStoreFactory: () => authStore, ...options.transport });
+    loadBaileys: async () => fake, authStoreFactory: () => authStore, ...(options.realTime ? {} : { clock: time.clock, sleep: time.sleep }), ...options.transport });
   t.after(async () => { await transport.close(); await rm(directory, { recursive: true, force: true }); });
-  return { transport, sockets, prepared, relayed, order, claims, receipts, webpPath, oggPath, get config() { return config; }, get closed() { return closed; },
+  return { transport, sockets, prepared, relayed, order, claims, receipts, webpPath, oggPath, sleeps: time.sleeps, advance: time.advance, get config() { return config; }, get closed() { return closed; },
     async open() { await transport.connect(); sockets.at(-1).ev.emit('connection.update', { connection: 'open' }); } };
 }
 
 test('claim parser accepts canonical codes from individual PN/LID chats only', () => {
-  assert.deepEqual(parseClaimMessage(message()), { providerMessageId: 'incoming-test-id', recipient: jid, code });
+  assert.deepEqual(parseClaimMessage(message()), { providerMessageId: 'incoming-test-id', recipient: jid, code, senderAliases: [jid] });
+  assert.deepEqual(parseClaimMessage(message({ key: { id: 'id', remoteJid: jid, remoteJidAlt: '33000000001:4@s.whatsapp.net', fromMe: false } })).senderAliases, [jid, '33000000001@s.whatsapp.net']);
   assert.equal(parseClaimMessage(message({ key: { id: 'id', remoteJid: '33000000001@s.whatsapp.net', fromMe: false } })).recipient, '33000000001@s.whatsapp.net');
   for (const invalid of [message({ key: { id: 'id', remoteJid: jid, fromMe: true } }), message({ key: { id: 'id', remoteJid: '123@g.us' } }), message({ key: { id: 'id', remoteJid: 'status@broadcast' } }), message({ message: { conversation: `ZAP ${code} extra` } }), message({ messageTimestamp: 0 }), message({ message: { conversation: 'ZAP ' + 'B'.repeat(22) } })]) assert.equal(parseClaimMessage(invalid, Date.now() / 1000), undefined);
 });
@@ -210,4 +230,38 @@ test('transport serializes sends until each handoff completes', { timeout: 2000 
   assert.equal(relays, 1);
   release(); await Promise.all([first, second]);
   assert.equal(relays, 2);
+});
+
+test('the first send after connection waits five seconds, later sends do not wait again', async t => {
+  const f = await fixture(t); await f.open();
+  await f.transport.send({ recipient: jid, webpPath: f.webpPath, kind: 'static' });
+  assert.deepEqual(f.sleeps, [5_000]);
+  await f.transport.send({ recipient: jid, webpPath: f.webpPath, kind: 'static' });
+  await f.transport.sendText({ recipient: jid, text: 'ok' });
+  assert.deepEqual(f.sleeps, [5_000]);
+  assert.equal(f.relayed.length, 3);
+});
+
+test('the per-minute budget refuses a send that would wait too long, then reopens', async t => {
+  const events = [];
+  const f = await fixture(t, { transport: { onDiagnostic: ({ event }) => events.push(event) } }); await f.open();
+  for (let sent = 0; sent < OUTBOUND_LIMITS.perMinute; sent++) await f.transport.sendText({ recipient: jid, text: 'ok' });
+  assert.equal(events.includes('local_rate_limited'), false);
+  await assert.rejects(f.transport.sendText({ recipient: jid, text: 'one too many' }), { code: 'unavailable' });
+  assert.equal(f.relayed.length, OUTBOUND_LIMITS.perMinute);
+  assert.equal(events.includes('local_rate_limited'), true);
+  f.advance(60_000);
+  await f.transport.sendText({ recipient: jid, text: 'ok' });
+  assert.equal(f.relayed.length, OUTBOUND_LIMITS.perMinute + 1);
+});
+
+test('with its own clock and timer the transport holds the first send, and close() cancels it', { timeout: 2000 }, async t => {
+  const f = await fixture(t, { realTime: true }); await f.open();
+  const outcome = f.transport.send({ recipient: jid, webpPath: f.webpPath, kind: 'static' }).then(() => 'sent', error => error.code);
+  while (!f.prepared.length) await turn();
+  for (let turns = 0; turns < 20; turns++) await turn();
+  assert.equal(f.relayed.length, 0);
+  await f.transport.close();
+  assert.equal(await outcome, 'unavailable');
+  assert.equal(f.relayed.length, 0);
 });
