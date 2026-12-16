@@ -73,7 +73,7 @@ Choisir le build pack **Docker Compose**, Base Directory `/`, Docker Compose Loc
 - Domaine HTTPS uniquement sur `zapstick`, port 3000 et garde HTTP conservé. Aucun domaine, port hôte ou routeur public pour `whatsapp-bridge`.
 - Garder le réseau propre à la ressource, avec sortie vers WhatsApp ; ne pas connecter production et previews à un réseau prédéfini partagé.
 - Une seule réplique du bridge. Aucun chevauchement de deux processus pendant un remplacement ; le verrou de session constitue une protection supplémentaire.
-- Volumes `whatsapp-auth-v2` sur `/data/auth` et `whatsapp-transfers` sur `/data/transfers`, lisibles et inscriptibles par UID/GID 1001. Vérifier les noms réels créés par Coolify.
+- Volumes `whatsapp-auth` sur `/data/auth` et `whatsapp-transfers` sur `/data/transfers`, lisibles et inscriptibles par UID/GID 1001. Vérifier les noms réels créés par Coolify.
 - Exclure **tout le volume de transferts** des sauvegardes, exports et snapshots hôte. Un commentaire Compose n'applique pas cette exclusion au logiciel de sauvegarde : la vérifier réellement.
 - Ne pas cloner le volume ni la clé de session vers une préproduction. En cas de perte ou révocation, préférer une nouvelle association ; ne pas restaurer automatiquement d'anciennes clés Signal.
 
@@ -124,7 +124,7 @@ Pour désactiver ou revenir en arrière : couper d'abord le commutateur public, 
 
 Relancer simplement `pair` sur l'ancien stockage ne suffit pas : ses credentials restent marqués comme enregistrés, même si WhatsApp les refuse. La même procédure s'applique si le QR a été scanné par erreur avec le compte personnel : le bridge refuse de devenir disponible lorsque le compte associé ne correspond pas au numéro configuré. Garder le bot arrêté, choisir un **stockage d'authentification vierge** et une nouvelle `WHATSAPP_AUTH_KEY`, puis refaire l'association privée avant de redémarrer une seule instance.
 
-- Docker/Coolify : remplacer uniquement le volume monté sur `/data/auth` par un nouveau volume vide. Avec Compose, incrémenter le suffixe du volume actuel (`whatsapp-auth-v2` aujourd'hui) : utiliser par exemple `whatsapp-auth-v3:/data/auth` et déclarer `whatsapp-auth-v3:` dans `volumes:` ; avec Coolify, configurer le stockage équivalent dans la ressource privée.
+- Docker/Coolify : remplacer uniquement le volume monté sur `/data/auth` par un nouveau volume vide. Avec Compose, utiliser par exemple `whatsapp-auth-v2:/data/auth` et déclarer `whatsapp-auth-v2:` dans `volumes:` ; avec Coolify, configurer le stockage équivalent dans la ressource privée.
 - Node local : définir `WHATSAPP_AUTH_DIR` vers un nouveau dossier privé sous `services/whatsapp-bridge/.data`, sans modifier l'ancien dossier pendant son utilisation.
 
 Conserver le volume des transferts et sa `WHATSAPP_TRANSFER_KEY` tant que des demandes restent à traiter ou à expirer. L'ancien stockage d'authentification doit rester hors service et protégé ; son nettoyage est une opération administrateur distincte. Ne jamais faire tourner simultanément deux copies de la même session.
