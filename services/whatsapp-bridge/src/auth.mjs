@@ -136,6 +136,17 @@ export function openAuthStore({ authDir, authKey, initAuthCreds, BufferJSON, pro
         if (update) Object.assign(creds, update);
         transaction(() => write.run('creds', credentialId, seal(creds, credentialId)));
       },
+      /** Erase the association and its Signal keys in place, for a new private
+       * pairing. Transport budgets and holds are stored apart and are kept. */
+      resetSession() {
+        const fresh = initAuthCreds();
+        transaction(() => {
+          database.exec("DELETE FROM auth WHERE family IN ('creds','keys')");
+          write.run('creds', credentialId, seal(fresh, credentialId));
+        });
+        for (const name of Object.keys(creds)) delete creds[name];
+        Object.assign(creds, fresh);
+      },
       close() {
         if (closed) return;
         closed = true;

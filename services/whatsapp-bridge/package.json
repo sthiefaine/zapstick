@@ -8,8 +8,8 @@
   },
   "scripts": {
     "start": "node src/main.mjs",
-    "pair": "node src/pair.mjs",
-    "safety": "node src/safety.mjs",
+    "pair": "node --disable-warning=ExperimentalWarning src/pair.mjs",
+    "safety": "node --disable-warning=ExperimentalWarning src/safety.mjs",
     "sample": "node src/sample.mjs",
     "test": "node --test test/*.test.mjs"
   },
