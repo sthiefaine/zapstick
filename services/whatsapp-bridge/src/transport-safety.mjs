@@ -3,6 +3,8 @@ const HOUR = 60 * MINUTE;
 export const OUTBOUND_LIMITS = Object.freeze({perMinute: 400, perHour: 4_800});
 const RECONNECT_WINDOW = 15 * MINUTE;
 const PAUSE_REASONS = new Set(['operator', 'logged_out', 'restricted', 'rate_limited', 'session_error', 'unstable_connection', 'repeated_send_errors', 'storage_error']);
+/** Holds that describe the stored association itself, not the account. */
+export const SESSION_HOLDS = new Set(['logged_out', 'session_error']);
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 const history = (value, maximum) => Array.isArray(value) && value.length <= maximum && value.every(timestamp) && value.every((time, index) => !index || time >= value[index - 1]);
 const unavailable = () => Object.assign(new Error('WhatsApp transport is paused or busy.'), {code: 'unavailable'});
@@ -58,6 +60,14 @@ export class TransportSafety {
     this.data.paused = null; this.data.connections = []; this.data.errors = [];
     this.data.nextConnectAt = this.now() + 5_000;
     this.persist(); this.report('resumed');
+  }
+  /** A new private association replaces the session these holds refer to.
+   * Account, rate and operator holds stay until the administrator resumes. */
+  releaseSessionHold() {
+    if (!SESSION_HOLDS.has(this.data.paused?.reason)) return false;
+    this.data.paused = null; this.data.errors = [];
+    this.persist(); this.report('session_replaced');
+    return true;
   }
   connectionDelay() {
     if (this.isPaused()) {

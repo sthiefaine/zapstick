@@ -10,6 +10,8 @@ import {decodePollChoice, validPollChoices, pollJid} from './bot-polls.mjs';
 import {TransportSafety, protocolStatus} from './transport-safety.mjs';
 
 const noop = () => {};
+/** States that only the private pairing or safety command can end. */
+const WAITING = new Set(['needs_pairing', 'logged_out', 'paused', 'wrong_account']);
 const silentLogger = { level: 'silent', trace: noop, debug: noop, info: noop, warn: noop, error: noop, fatal: noop, child() { return this; } };
 const privateJid = value => typeof value === 'string' && /^\d+(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(value);
 const senderAliases = key => [...new Set([key.remoteJid, key.remoteJidAlt].filter(jid => privateJid(jid) && jid.length <= 160).map(jid => jid.replace(/:\d+(?=@)/, '')))];
@@ -88,16 +90,18 @@ export function createWhatsAppTransport({
   authDir, authKey, expectedNumber, soundEnabled = false, onClaim = async () => {}, onReceipt = async () => {}, onInbound = () => {},
   allowPairing = false, onQr, onState = noop, onDiagnostic = noop, paused = false,
   loadBaileys = loadBaileysPrivately, authStoreFactory = openAuthStore,
-  reconnect = true, connectionTimeoutMs = 45_000
+  reconnect = true, connectionTimeoutMs = 45_000, sessionWatchMs = 0
 }) {
   let state = 'idle', stopped = false, socket, store, safety, baileys, connecting, reconnectTimer, connectionTimer;
+  let watchTimer, releaseTimer, rejected;
+  const watching = Number.isSafeInteger(sessionWatchMs) && sessionWatchMs > 0;
   const handshakeTimeout = Number.isSafeInteger(connectionTimeoutMs) && connectionTimeoutMs > 0 ? connectionTimeoutMs : 45_000;
   let attempt = 0, connectedAt = 0, inboundPending = 0, textPending = 0, sendTail = Promise.resolve();
   let webVersion, webVersionFetchedAt = 0;
   let inboundTail = Promise.resolve();
   const sent = new Map();
   const waiting = new AbortController();
-  const setState = next => { state = next; try { onState(next); } catch {} };
+  const setState = next => { if (next === state) return; state = next; try { onState(next); } catch {} };
   const handlers = new Map();
 
   function removeHandlers(target) {
@@ -118,6 +122,33 @@ export function createWhatsAppTransport({
     const entries = handlers.get(target) ?? [];
     entries.push([event, handler]); handlers.set(target, entries);
   }
+  function releaseStore() {
+    try { store?.close(); } catch {}
+    store = undefined; safety = undefined;
+  }
+  function scheduleWatch() {
+    if (!watching || stopped || watchTimer) return;
+    watchTimer = setTimeout(() => { watchTimer = undefined; connect().catch(noop); }, sessionWatchMs);
+    watchTimer.unref();
+  }
+  /** These states end only through the private pairing or safety command. A
+   * watching service gives the session lock back, so that command can run
+   * beside it, then reads the stored session again by itself. No socket is
+   * created until that session has changed or its hold has been lifted. */
+  function park(next, settleMs = 2_000) {
+    setState(next);
+    if (!watching || stopped) return;
+    clearTimeout(reconnectTimer); reconnectTimer = undefined;
+    endSocket(socket, 'WhatsApp is waiting for the administrator.');
+    clearTimeout(releaseTimer); releaseTimer = undefined;
+    const held = store;
+    // A socket that has just closed may still flush a pending key write.
+    if (settleMs > 0) {
+      releaseTimer = setTimeout(() => { releaseTimer = undefined; if (store === held && !socket && !connecting) releaseStore(); }, settleMs);
+      releaseTimer.unref();
+    } else releaseStore();
+    scheduleWatch();
+  }
   async function resolveWebVersion() {
     if (webVersionFetchedAt && Date.now() - webVersionFetchedAt < 6 * 60 * 60_000) return webVersion;
     webVersion ??= baileys.DEFAULT_CONNECTION_CONFIG?.version;
@@ -127,9 +158,9 @@ export function createWhatsAppTransport({
       if (result.isLatest && Array.isArray(result.version) && result.version.length === 3
         && result.version.every(value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff)) {
         webVersion = [...result.version];
-        safety.report('web_version_live');
-      } else safety.report('web_version_fallback');
-    } catch { safety.report('web_version_fallback'); }
+        safety?.report('web_version_live');
+      } else safety?.report('web_version_fallback');
+    } catch { safety?.report('web_version_fallback'); }
     webVersionFetchedAt = Date.now();
     return webVersion;
   }
@@ -137,7 +168,7 @@ export function createWhatsAppTransport({
     if (stopped || !reconnect || reconnectTimer) return;
     let minimumWait = 0;
     try { minimumWait = safety?.connectionDelay() ?? 0; }
-    catch { setState('paused'); return; }
+    catch { park('paused'); return; }
     if (!safety && attempt >= 8) { setState('error'); return; }
     setState(safety?.isPaused() ? 'cooldown' : 'reconnecting');
     const wait = Math.max(minimumWait, Math.min(30_000, 1000 * 2 ** attempt++)) + Math.floor(Math.random() * 500);
@@ -164,15 +195,21 @@ export function createWhatsAppTransport({
     if (!store) store = authStoreFactory({ authDir, authKey, initAuthCreds: baileys.initAuthCreds, BufferJSON: baileys.BufferJSON, proto: baileys.proto });
     if (!safety) safety = new TransportSafety({read: () => store.readSafetyState?.(), write: value => store.saveSafetyState?.(value), onEvent: onDiagnostic});
     if (paused) safety.pause('operator');
-    if (safety.isPaused() && safety.status().paused?.reason !== 'unstable_connection') { setState('paused'); return; }
+    const hold = safety.status().paused?.reason;
+    if (hold && hold !== 'unstable_connection') { park(hold === 'logged_out' ? 'logged_out' : 'paused', 0); return; }
+    // An identity that WhatsApp or the account check has just refused is not
+    // tried again: only a new private association changes it.
+    const identity = store.state.creds.me?.id;
+    if (rejected && rejected.identity === identity) { park(rejected.state, 0); return; }
+    rejected = undefined;
     // QR-linked sessions persist `me`; Baileys' `registered` flag can remain
     // false. Use the same identity that its login handshake consumes.
-    if (!privateJid(store.state.creds.me?.id) && !allowPairing) { setState('needs_pairing'); return; }
+    if (!privateJid(identity) && !allowPairing) { park('needs_pairing', 0); return; }
     for (;;) {
       if (stopped) return;
       let wait;
       try { wait = safety.connectionDelay(); }
-      catch { setState('paused'); return; }
+      catch { park('paused', 0); return; }
       if (!wait) break;
       setState(safety.isPaused() ? 'cooldown' : 'reconnecting');
       await sleep(wait, undefined, {signal: waiting.signal, ref: false});
@@ -214,12 +251,13 @@ export function createWhatsAppTransport({
           clearTimeout(connectionTimer); connectionTimer = undefined;
           onQr(update.qr);
         }
-        else { setState('needs_pairing'); endSocket(target, 'Private association is required.'); }
+        else { rejected = {identity: store.state.creds.me?.id, state: 'needs_pairing'}; endSocket(target, 'Private association is required.'); park('needs_pairing'); }
       }
       if (update.connection === 'open') {
         const ownNumber = /^(\d+)(?::\d+)?@s\.whatsapp\.net$/.exec(target.user?.id ?? '')?.[1];
         if (expectedNumber && ownNumber !== expectedNumber) {
-          setState('wrong_account'); endSocket(target, 'The associated account does not match the configured bot.'); return;
+          rejected = {identity: store.state.creds.me?.id, state: 'wrong_account'};
+          endSocket(target, 'The associated account does not match the configured bot.'); park('wrong_account'); return;
         }
         // The persistent connection budget is not reset by a brief successful
         // handshake. Repeated open/close cycles still trigger the cooldown.
@@ -232,7 +270,7 @@ export function createWhatsAppTransport({
         try { safety.failed(update.lastDisconnect?.error, {connection: true}); } catch {}
         endSocket(target, 'WhatsApp connection closed.');
         setState('disconnected');
-        if (safety.isPaused()) setState(safety.status().paused?.reason === 'logged_out' ? 'logged_out' : 'paused');
+        if (safety.isPaused()) park(safety.status().paused?.reason === 'logged_out' ? 'logged_out' : 'paused');
         else if (!stopped) scheduleReconnect();
       }
     });
@@ -269,7 +307,10 @@ export function createWhatsAppTransport({
   async function connect() {
     if (connecting) return connecting;
     connecting = start().catch(error => {
+      // The private pairing or safety command owns the session for a moment.
+      if (watching && error?.code === 'session_in_use' && WAITING.has(state)) { scheduleWatch(); return; }
       setState('error');
+      scheduleWatch();
       throw error;
     }).finally(() => { connecting = undefined; });
     return connecting;
@@ -298,12 +339,12 @@ export function createWhatsAppTransport({
         target.relayMessage(recipient, message, options),
         new Promise((_, reject) => { timer = setTimeout(() => reject(failure('delivery_unknown', 'WhatsApp acknowledgement is unknown.')), 15_000); timer.unref(); }),
       ]);
-      safety.succeeded();
+      safety?.succeeded();
     } catch (error) {
-      try { safety.failed(error); } catch {}
-      if (safety.isPaused()) {
+      try { safety?.failed(error); } catch {}
+      if (safety?.isPaused()) {
         clearTimeout(reconnectTimer); reconnectTimer = undefined;
-        endSocket(target, 'WhatsApp sends are paused.'); setState('paused');
+        endSocket(target, 'WhatsApp sends are paused.'); park('paused');
       }
       // A failed acknowledgement must never cause an automatic second send.
       throw failure('delivery_unknown', 'WhatsApp acknowledgement is unknown.');
@@ -442,6 +483,7 @@ export function createWhatsAppTransport({
     async close() {
       if (stopped) return;
       stopped = true; clearTimeout(reconnectTimer); reconnectTimer = undefined;
+      clearTimeout(watchTimer); clearTimeout(releaseTimer); watchTimer = releaseTimer = undefined;
       waiting.abort();
       endSocket(socket, 'WhatsApp bridge is stopping.');
       await connecting?.catch(noop);

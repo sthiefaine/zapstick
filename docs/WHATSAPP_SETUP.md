@@ -32,7 +32,7 @@ docker compose --env-file .env.whatsapp.local -f docker-compose.whatsapp.yml sto
 docker compose --env-file .env.whatsapp.local -f docker-compose.whatsapp.yml run --rm --no-deps whatsapp-bridge npm run pair
 ```
 
-Après confirmation locale, le QR temporaire apparaît uniquement dans cette console privée. Sur le téléphone : **WhatsApp Business → Appareils connectés → Connecter un appareil**. Scanner puis fermer la console. Le serveur ne publie aucun QR dans une page ni dans ses logs habituels ; un verrou refuse une seconde instance concurrente.
+Après confirmation locale, le QR temporaire apparaît uniquement dans cette console privée. Sur le téléphone : **WhatsApp Business → Appareils connectés → Connecter un appareil**. Scanner puis fermer la console. Le serveur ne publie aucun QR dans une page ni dans ses logs habituels ; un verrou refuse une seconde instance concurrente. Si le service tourne déjà et attend une association, il n'est pas nécessaire de l'arrêter : `docker compose … exec whatsapp-bridge npm run pair` suffit, puis il se connecte seul.
 
 Mettre `WHATSAPP_BOT_ENABLED=true` dans le fichier privé, laisser les trois autres commutateurs à `false`, puis démarrer :
 
@@ -79,7 +79,13 @@ Choisir le build pack **Docker Compose**, Base Directory `/`, Docker Compose Loc
 
 Le bridge fonctionne sans privilèges, en lecture seule hors volumes et `/tmp`. Limites initiales à mesurer : 1 CPU, 768 Mio, 128 processus, `/tmp` de 64 Mio. Le service borne l'entrée à 4 Mio, réserve sa capacité avant admission et limite les transferts à 100 Mio ; validité absolue de dix minutes.
 
-Pour associer sur Coolify, utiliser une console privée administrateur du serveur, arrêter le bridge et lancer la commande `run --rm --no-deps ... npm run pair` avec **le même projet Compose et les mêmes volumes effectifs que le déploiement**. Ne pas lancer un clone arbitraire qui créerait de nouveaux volumes. Redémarrer ensuite avec `WHATSAPP_BOT_ENABLED=true`, mais les deux commutateurs publics et le son privé à `false` pendant les tests.
+Pour associer sur Coolify, déployer avec `WHATSAPP_BOT_ENABLED=true` (les deux commutateurs publics et le son privé restent à `false` pendant les tests), ouvrir le **terminal du conteneur `whatsapp-bridge`** dans Coolify et lancer :
+
+```sh
+npm run pair
+```
+
+Répondre `yes`, puis scanner le QR. Tant qu'il attend une association, le bot laisse la session libre : il n'y a ni variable à modifier, ni redéploiement, ni arrêt du service. Après le scan, il se connecte seul en une quinzaine de secondes. Le terminal de Coolify exige que l'accès terminal soit activé pour le serveur ; en accès direct par `http://<ip>:8000`, il passe par le port 6002. Une console SSH du serveur convient aussi (`docker exec -it <conteneur> npm run pair`).
 
 ## Trois essais sur Android
 
@@ -122,12 +128,21 @@ Pour désactiver ou revenir en arrière : couper d'abord le commutateur public, 
 
 ### Réassocier après une révocation
 
-Relancer simplement `pair` sur l'ancien stockage ne suffit pas : ses credentials restent marqués comme enregistrés, même si WhatsApp les refuse. La même procédure s'applique si le QR a été scanné par erreur avec le compte personnel : le bridge refuse de devenir disponible lorsque le compte associé ne correspond pas au numéro configuré. Garder le bot arrêté, choisir un **stockage d'authentification vierge** et une nouvelle `WHATSAPP_AUTH_KEY`, puis refaire l'association privée avant de redémarrer une seule instance.
+Si WhatsApp a déconnecté l'appareil (plus aucun appareil lié sur le téléphone, ou `whatsapp_state_logged_out` / `whatsapp_state_paused` dans les journaux), relancer la même commande dans le terminal du conteneur, **bot en marche** :
 
-- Docker/Coolify : remplacer uniquement le volume monté sur `/data/auth` par un nouveau volume vide. Avec Compose, utiliser par exemple `whatsapp-auth-v2:/data/auth` et déclarer `whatsapp-auth-v2:` dans `volumes:` ; avec Coolify, configurer le stockage équivalent dans la ressource privée.
-- Node local : définir `WHATSAPP_AUTH_DIR` vers un nouveau dossier privé sous `services/whatsapp-bridge/.data`, sans modifier l'ancien dossier pendant son utilisation.
+```sh
+npm run pair
+```
 
-Conserver le volume des transferts et sa `WHATSAPP_TRANSFER_KEY` tant que des demandes restent à traiter ou à expirer. L'ancien stockage d'authentification doit rester hors service et protégé ; son nettoyage est une opération administrateur distincte. Ne jamais faire tourner simultanément deux copies de la même session.
+La commande indique que l'association enregistrée n'est plus acceptée, avec son code (`logged_out 401`, `session_error 500`), et demande confirmation avant de l'effacer. Après `yes`, l'ancienne identité et ses clés Signal sont supprimées sur place, un nouveau QR s'affiche, puis le bot se reconnecte seul. Le volume et `WHATSAPP_AUTH_KEY` restent les mêmes ; les budgets d'envoi sont conservés. La même commande sert si le QR a été scanné par erreur avec le compte personnel : elle l'explique, et un second lancement remplace cette association.
+
+Elle refuse d'agir, en donnant la raison, dans trois cas :
+
+- le bot est connecté ou en reconnexion : il garde alors le verrou exclusif de la session et n'a pas besoin d'une nouvelle association ;
+- une pause liée au compte ou à la cadence est active (`restricted`, `rate_limited`, `repeated_send_errors`) ou la pause opérateur est posée : scanner un nouveau code ne la lève pas, voir `npm run safety -- resume` ci-dessous ;
+- trop de tentatives de connexion récentes : elle indique le délai à attendre.
+
+Conserver le volume des transferts et sa `WHATSAPP_TRANSFER_KEY`. Ne jamais faire tourner simultanément deux copies de la même session, ni rétablir une session révoquée depuis une ancienne sauvegarde.
 
 Références : [association WhatsApp](https://faq.whatsapp.com/878854700132604/?cms_platform=android&locale=en_US), [session Baileys](https://baileys.wiki/authentication/session-management), [Compose Coolify](https://coolify.io/docs/applications/builds/docker-compose), [stockage Coolify](https://coolify.io/docs/applications/configuration/persistent-storage), [santé Coolify](https://coolify.io/docs/applications/configuration/health-checks), [remplacement des conteneurs Coolify](https://coolify.io/docs/applications/deployments/rolling-updates).
 
@@ -176,7 +191,7 @@ L'admission globale des messages et réponses suit le même plafond de 400/minut
 
 Les budgets et les pauses sont chiffrés dans `auth.sqlite`, sous le verrou de session existant ; aucun numéro, texte, média ou secret n'est ajouté aux diagnostics. Les codes numériques de déconnexion et d'échec de remise sont journalisés comme `whatsapp_guard_connection_failed_403`, par exemple. Ce sont des observations techniques, pas la preuve du motif d'une sanction.
 
-Les codes 401/440, 403/411/463 et 429 imposent une pause persistante ; une fermeture 500 conserve également une pause technique. Trois échecs de remise consécutifs en une minute suspendent les envois. Le budget de connexion est de huit tentatives en quinze minutes, conservé après redémarrage, avec délai exponentiel de deux à trente secondes ; une brève connexion réussie ne réinitialise pas ce budget. Son épuisement déclenche une pause technique de quinze minutes, puis une nouvelle tentative automatique ; un redémarrage conserve le temps restant et les autres pauses nécessitent toujours une reprise explicite. Ces seuils sont des choix prudents de Zapstick, pas des quotas ou garanties publiés par WhatsApp.
+Les codes 401/440, 403/411/463 et 429 imposent une pause persistante ; une fermeture 500 conserve également une pause technique. Trois échecs de remise consécutifs en une minute suspendent les envois. Le budget de connexion est de huit tentatives en quinze minutes, conservé après redémarrage, avec délai exponentiel de deux à trente secondes ; une brève connexion réussie ne réinitialise pas ce budget. Son épuisement déclenche une pause technique de quinze minutes, puis une nouvelle tentative automatique ; un redémarrage conserve le temps restant et les autres pauses nécessitent toujours une action explicite : une nouvelle association pour celles qui concernent la session (401/440, 500), `npm run safety -- resume` pour les autres. Ces seuils sont des choix prudents de Zapstick, pas des quotas ou garanties publiés par WhatsApp.
 
 Une tentative qui reste en « connexion en cours » sans aboutir est interrompue après 45 secondes, puis suit ce même mécanisme borné de reconnexion. L'ouverture réussie, une fermeture et l'arrêt du service annulent ce délai. L'association privée par QR conserve son propre délai de trois minutes pour le scan. Aucune session ni clé n'est effacée pour récupérer une panne réseau.
 
@@ -184,13 +199,13 @@ Le service résout la révision du client Web depuis le manifeste officiel Whats
 
 Pour suspendre explicitement le service : `WHATSAPP_BRIDGE_PAUSED=true` à l'exécution du service privé, ou `WHATSAPP_BOT_PAUSED=true` avec le Compose optionnel. Le service HTTP et son nettoyage restent actifs, mais aucun socket WhatsApp n'est créé. Cette pause est mémorisée : retirer seulement la variable ne reprend pas la connexion.
 
-L'administrateur peut inspecter ou gérer cette garde **hors ligne, après arrêt du service qui possède la session** :
+L'administrateur peut inspecter ou gérer cette garde hors ligne. Un bot en pause ou en attente d'association laisse la session libre : `npm run safety -- status` et `resume` se lancent alors directement dans le terminal du conteneur, et le bot relit le résultat seul en une quinzaine de secondes. Un bot connecté garde le verrou : l'arrêter d'abord, par exemple avec Compose :
 
 ```sh
 docker compose --env-file .env.whatsapp.local -f docker-compose.whatsapp.yml run --rm whatsapp-bridge npm run safety -- status
 docker compose --env-file .env.whatsapp.local -f docker-compose.whatsapp.yml run --rm whatsapp-bridge npm run safety -- pause
 ```
 
-Après résolution du problème et vérification du statut du compte, retirer la variable de pause puis utiliser `npm run safety -- resume` dans cette même console privée. La reprise exige un terminal interactif et une confirmation explicite ; elle n'ouvre aucun socket et conserve les budgets d'envoi. Un compte encore bloqué doit rester en pause. La commande d'association respecte aussi les pauses : elle n'est pas un moyen de les contourner.
+Après résolution du problème et vérification du statut du compte, retirer la variable de pause puis utiliser `npm run safety -- resume` dans cette même console privée. La reprise exige un terminal interactif et une confirmation explicite ; elle n'ouvre aucun socket et conserve les budgets d'envoi. Un compte encore bloqué doit rester en pause. La commande d'association ne lève que les pauses propres à la session qu'elle remplace (`logged_out`, `session_error`) : elle n'est pas un moyen de contourner les autres.
 
 Ces protections n'autorisent pas un client non officiel et ne garantissent pas l'absence de blocage. Elles ne simulent ni frappe humaine, ni faux échanges, et ne modifient pas les textes avec des caractères invisibles. Les principes de cadence et d'arrêt sont inspirés de [baileys-antiban](https://github.com/kobie3717/baileys-antiban) ; son wrapper `sendMessage` ne couvre pas directement nos remises `relayMessage`, d'où la garde locale commune.
