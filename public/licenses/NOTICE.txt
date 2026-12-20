@@ -19,6 +19,16 @@ Source: https://github.com/microsoft/onnxruntime/tree/v1.31.1
 Only the WebAssembly runtime is served. Runtime files are copied unmodified
 from the npm package at build time.
 
+jSquash WebP 1.5.0 (libwebp encoder compiled to WebAssembly)
+Copyright 2020 Google Inc. and Jamie Sinclair. Apache License, Version 2.0.
+License text: /licenses/jsquash-webp-Apache-2.0.txt
+libwebp — Copyright (c) 2010, Google Inc. BSD 3-Clause License.
+License text: /licenses/libwebp-BSD-3-Clause.txt
+Source: https://github.com/jamsinclair/jSquash/tree/main/packages/webp
+Only the encoder is served, to browsers whose canvas cannot produce WebP
+(Safari). Its files are copied unmodified from the npm package at build time
+and run locally on the device.
+
 U²-Net / U²-Net-P — Copyright 2020 Xuebin Qin and contributors.
 Apache License, Version 2.0.
 License text: /licenses/U2Net-Apache-2.0.txt

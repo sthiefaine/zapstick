@@ -54,5 +54,8 @@ yarn-error.log*
 # Copied from the locked ONNX Runtime package before dev/build
 /public/vendor/onnx/
 
+# Copied from the locked WebP encoder package before dev/build
+/public/vendor/webp/
+
 # Private collection sync ciphertext and hashed device credentials
 /data/

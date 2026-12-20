@@ -6,6 +6,7 @@ import {DEFAULT_ANIMATION_SECONDS,animationLimit} from './timeline';
 import {SPARSE_SAVING,planFrame,type FramePatch} from './webp-delta';
 import {ANIMATION_BYTES,FIRST_ENCODING,PROBE_QUALITIES,TYPICAL_SIZES,nextEncoding,qualityModel,type Encoding,type QualityModel} from './animation-budget';
 import {normalizeFrame} from './framing';
+import {WebpEncodingError,encodeWebp} from './webp-encoder';
 export type EditOptions=OverlayOptions & {zoom:number;rotation:number;text:string;background:string;animated:boolean;duration:number;start:number;offsetX?:number;offsetY?:number;holdStill?:boolean;
  /** Longest animation this edit may produce, in seconds: six unless the long format was chosen. */
  limit?:number};
@@ -65,8 +66,9 @@ export async function seek(video:HTMLVideoElement,time:number,signal?:AbortSigna
  });
 }
 async function webp(canvas:HTMLCanvasElement,quality:number,signal?:AbortSignal):Promise<Blob>{
- checkSignal(signal);const blob=await withSignal(new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/webp',quality)),signal);
- if(!blob||blob.type!=='image/webp')throw new Error('L’export WebP nécessite un navigateur récent, comme Chrome, Edge ou Safari.');return blob;
+ // Safari has no WebP encoder behind its canvas: `encodeWebp` then uses its own.
+ try{return await encodeWebp(canvas,quality,signal);}
+ catch(error){if(error instanceof WebpEncodingError)throw new Error('L’export WebP nécessite un navigateur récent, comme Chrome, Edge ou Safari.');throw error;}
 }
 export {muxWebp} from './webp-mux';
 export async function convert(blob:Blob,o:EditOptions,onProgress:(n:number)=>void,signal?:AbortSignal):Promise<{blob:Blob;animated:boolean}>{
