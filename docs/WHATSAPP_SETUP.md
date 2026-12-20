@@ -183,6 +183,16 @@ Chaque expéditeur a un seul sondage actif, valable dix minutes et utilisable un
 
 Le secret de sondage et les options sont chiffrés dans `bot_polls` avec la clé privée des transferts, supprimés après choix ou expiration et limités à 128 sondages actifs. Les index d’expéditeur et de message sont des HMAC. Le contexte survit à un redémarrage sans conserver l’historique WhatsApp. La lecture des votes utilise le déchiffrement Baileys pour le seul sondage connu de cet expéditeur, avec vérification des identités PN/LID et du SHA-256 du libellé sélectionné. Les votes modifiés, étrangers ou à plusieurs choix sont ignorés. La file et l’anti-spam habituels protègent aussi les sondages ; un accusé d’envoi inconnu n’entraîne pas de renvoi automatique. Si le sondage ne peut pas être préparé, les commandes textuelles sont proposées.
 
+## Comparer deux stickers sonores
+
+Quand un sticker joue son son sur un téléphone et pas sur un autre, envoyer `/diag` au bot, puis le sticker à examiner dans les dix minutes. Le bot ne l'importe pas dans l'éditeur : il répond par quatre lignes techniques, en anglais, puis oublie tout.
+
+- `wrapper` : l'enveloppe dans laquelle le sticker est arrivé (`audioStickerMessage` pour un sticker sonore natif).
+- `sticker` et `audio` : les propriétés déclarées et les numéros des champs protobuf présents, y compris ceux que la bibliothèque ne connaît pas ; indicateur de note vocale, taille du `streamingSidecar` et de la forme d'onde.
+- `file` : ce que le fichier son est réellement, lu par `ffprobe` sur une copie temporaire privée : conteneur, codec, fréquence, canaux, débit, durée, premiers octets.
+
+Comparer ainsi un sticker natif qui fonctionne et un sticker de Zapstick renvoyé depuis les favoris : les différences désignent ce que le téléphone refuse. La commande n'apparaît dans aucun menu, suit les limites habituelles de réponse et ne journalise que `bot_create_inspected`.
+
 ## Cadence et pauses du transport
 
 Tous les envois utilisent une seule file, y compris les stickers sonores, les textes, les sondages et leurs réponses de repli. La file accepte seize opérations au maximum. Une garde appliquée à notre appel `relayMessage` réserve chaque envoi avant sa remise au fournisseur : 400 réservations par minute et 4 800 par heure, avec cinq secondes d'attente après connexion. Aucun intervalle fixe n'est ajouté entre deux envois une fois connecté. Les fenêtres glissantes restent exactes et leurs compteurs persistent après redémarrage, y compris pour les anciens états limités à 240 réservations. Une attente de quota dépassant quinze secondes est refusée ; les expirations et annulations interrompent l'attente. Une remise sans accusé reste incertaine et n'est jamais réessayée automatiquement.

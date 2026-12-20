@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {BotLimits} from './bot-limits.mjs';
 import {validateIncomingSticker} from './media.mjs';
-import {decodeIncomingAudio} from './incoming-media.mjs';
+import {decodeIncomingAudio, probeIncomingAudio} from './incoming-media.mjs';
 import {prepareCreatedSticker} from './create-media.mjs';
 import {botText, botWelcome, botLanguageMenu, botLocale} from './bot-copy.mjs';
 import {LANGUAGE_CHOICES} from './bot-polls.mjs';
@@ -20,15 +20,16 @@ const AUDIO_BYTES = 8 * 1024 * 1024;
  * Drafts live only in bounded memory and disappear on expiry or restart. */
 export class BotConversation {
   constructor({store, transport, reverse, soundEnabled = false, key, clock = Date.now,
-    decodeSound = decodeIncomingAudio, prepare = prepareCreatedSticker, onEvent = () => {}}) {
-    Object.assign(this, {store, transport, reverse, soundEnabled, clock, decodeSound, prepare, onEvent});
+    decodeSound = decodeIncomingAudio, prepare = prepareCreatedSticker, probe = probeIncomingAudio, onEvent = () => {}}) {
+    Object.assign(this, {store, transport, reverse, soundEnabled, clock, decodeSound, prepare, probe, onEvent});
     this.limits = new BotLimits({key, clock});
-    this.sessions = new Map(); this.queue = []; this.running = null; this.current = null; this.stopping = false;
+    this.sessions = new Map(); this.inspections = new Map(); this.queue = []; this.running = null; this.current = null; this.stopping = false;
     this.timer = setInterval(() => this.sweep(), 30_000); this.timer.unref();
   }
   report(name) { try { this.onEvent(name); } catch {} }
   sweep() {
     for (const [id, draft] of this.sessions) if (draft.expiresAt <= this.clock() && this.current?.draft !== draft) this.sessions.delete(id);
+    for (const [id, expiresAt] of this.inspections) if (expiresAt <= this.clock()) this.inspections.delete(id);
   }
   receive(event) {
     if (this.stopping || !this.limits.allowInbound(event) || this.queue.length >= 24) return;
@@ -104,6 +105,12 @@ export class BotConversation {
       }
       if (event.command === 'menu') { await this.showMenu(event); return; }
       this.store.clearBotPoll(event);
+      if (event.command === 'diag') {
+        // Not in the menus: a maintenance command, answered in English only.
+        if (this.inspections.size >= MAX_SESSIONS && !this.inspections.has(id)) this.inspections.delete(this.inspections.keys().next().value);
+        this.inspections.set(id, this.clock() + TTL);
+        await this.reply(event, 'Send the sticker to inspect within ten minutes. The answer lists technical properties only: nothing is kept.'); return;
+      }
       if (event.command === 'edit') {
         this.sessions.delete(id);
         await this.reply(event, pollText(locale, 'editPrompt')); return;
@@ -131,6 +138,10 @@ export class BotConversation {
     if (event.kind === 'help') {
       this.store.clearBotPoll(event);
       await this.reply(event, botWelcome(locale, this.reverse.siteUrl), event.pollMessageId ? 'workflow' : 'help'); return;
+    }
+    if (event.kind === 'sticker' && this.inspections.get(id) > this.clock()) {
+      this.inspections.delete(id); this.store.clearBotPoll(event);
+      await this.inspect(event); return;
     }
     if (!draft) {
       if (event.kind === 'sticker') { this.store.clearBotPoll(event); this.reverse.receive(event); }
@@ -173,6 +184,31 @@ export class BotConversation {
       this.report('media_failed');
       await this.reply(event, t(draft.visual ? draft.sound ? 'invalidSoundSaved' : 'invalidSoundSilent' : 'invalidVisual'));
     } finally { clearTimeout(timer); this.current = null; }
+  }
+  /** How a sticker travelled and what its sound file is, as plain facts: the
+   * way to compare a sticker that plays on a phone with one that does not. */
+  async inspect(event) {
+    const safe = value => String(value ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, 60) || 'none';
+    const size = value => { const bytes = Number(value); return Number.isFinite(bytes) && bytes > 0 ? `${bytes} B` : 'unknown size'; };
+    const sticker = event.sticker ?? {}, audio = event.audio, has = (object, name) => Object.hasOwn(object, name) && object[name] != null;
+    const lines = [
+      `wrapper: ${event.wrappers?.length ? event.wrappers.map(safe).join(' > ') : 'none'}`,
+      `sticker: ${sticker.isAnimated ? 'animated' : 'static'}, ${Number(sticker.width) || '?'}x${Number(sticker.height) || '?'}, ${size(sticker.fileLength)}, ${safe(sticker.mimetype)}, fields ${event.fields?.sticker?.join(',') ?? 'unknown'}`,
+    ];
+    if (!audio) lines.push('audio: none');
+    else if (audio.invalid) lines.push('audio: present but unreadable');
+    else {
+      lines.push(`audio: ${safe(audio.mimetype)}, seconds ${Number(audio.seconds) || 0}, ${size(audio.fileLength)}, voice note ${has(audio, 'ptt') ? audio.ptt : 'unset'}, sidecar ${audio.streamingSidecar?.length ?? 0} B, waveform ${audio.waveform?.length ?? 0} B, fields ${event.fields?.audio?.join(',') ?? 'unknown'}`);
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 25_000); timer.unref();
+      try {
+        const bytes = await this.transport.downloadIncoming({message: audio, type: 'audio', maximum: 2 * 1024 * 1024, signal: controller.signal});
+        const file = await this.probe({bytes, signal: controller.signal});
+        lines.push(`file: ${file.container} / ${file.codec}, ${file.sampleRate} Hz, ${file.channels} ch, ${Math.round(file.bitRate / 1000)} kb/s, ${file.duration.toFixed(2)} s, ${file.bytes} B, starts "${file.magic}"`);
+      } catch (error) { lines.push(`file: unavailable (${safe(error?.reason ?? error?.code ?? 'error')})`); }
+      finally { clearTimeout(timer); }
+    }
+    this.report('inspected');
+    await this.reply(event, lines.join('\n'));
   }
   async finish(event, id, draft) {
     // Reserve the final answer before starting expensive work. A denied request

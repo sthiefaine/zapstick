@@ -131,9 +131,25 @@ export async function withSoundSticker({ proto, message, audio }, work) {
   } finally { detach(); }
 }
 
+/** The numbers of the fields present in an encoded message, whatever the schema knows. */
+function fieldNumbers(bytes) {
+  const cursor = { at: 0 }, numbers = new Set();
+  while (cursor.at < bytes.length && numbers.size < 64) {
+    const tag = varint(bytes, cursor), wire = tag % 8, number = Math.floor(tag / 8);
+    if (!Number.isSafeInteger(tag) || number < 1) throw new Error('Invalid protobuf field.');
+    if (wire === 0) varint(bytes, cursor);
+    else if (wire === 1) cursor.at += 8;
+    else if (wire === 5) cursor.at += 4;
+    else if (wire === 2) { const length = varint(bytes, cursor); if (!Number.isSafeInteger(length) || cursor.at + length > bytes.length) throw new Error('Invalid protobuf length.'); cursor.at += length; }
+    else throw new Error('Unsupported protobuf wire type.');
+    numbers.add(number);
+  }
+  return [...numbers].sort((a, b) => a - b);
+}
+
 const DECODER = Symbol.for('zapstick.sticker-audio.decode.v1');
 const ENVELOPE_DECODER = Symbol.for('zapstick.audio-sticker-envelope.decode.v1');
-const incomingAudio = new WeakMap();
+const incomingAudio = new WeakMap(), incomingFields = new WeakMap();
 // Android's audio sticker envelope is Message field 134 (FutureProofMessage).
 // rc14 does not declare it, so its generated decoder would skip the sticker.
 // Keep this isolated from encoding: normal outgoing stickers stay unchanged.
@@ -174,11 +190,13 @@ export function installSoundStickerDecoder(proto) {
     const result = original.call(this, reader, length);
     if (end - start <= 128 * 1024 && source && start >= 0 && end <= source.length) {
       try {
-        const bytes = bytesField(Buffer.from(source.buffer, source.byteOffset + start, end - start), 26);
+        const encoded = Buffer.from(source.buffer, source.byteOffset + start, end - start), bytes = bytesField(encoded, 26);
         if (bytes) {
           if (bytes.length > 16 * 1024) throw new Error();
           incomingAudio.set(result, proto.Message.AudioMessage.decode(bytes));
         }
+        // Numbers only, for the private inspection command: no value is kept.
+        try { incomingFields.set(result, {sticker: fieldNumbers(encoded), ...(bytes ? {audio: fieldNumbers(bytes)} : {})}); } catch {}
       } catch { incomingAudio.set(result, {invalid: true}); }
     }
     return result;
@@ -187,3 +205,5 @@ export function installSoundStickerDecoder(proto) {
   schema.decode = decode;
 }
 export function incomingStickerAudio(sticker) { return incomingAudio.get(sticker); }
+/** Field numbers of a received sticker and of its audio, as they travelled. */
+export function incomingStickerFields(sticker) { return incomingFields.get(sticker); }

@@ -114,3 +114,37 @@ export async function decodeIncomingAudio({bytes, duration, signal, maximum = 51
   return {sound:Buffer.concat([header, aligned]), duration:milliseconds / 1000};
   } finally { await rm(directory, {recursive:true, force:true}); }
 }
+
+/** What a received sound file is: container, codec, rate, channels, bitrate and
+ * duration, read by ffprobe from a private temporary copy. Only for the private
+ * inspection command; every text it returns is reduced to a few safe characters. */
+export async function probeIncomingAudio({bytes, signal, maximum = 2 * 1024 * 1024}) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > maximum || signal?.aborted) throw invalid('audio_size');
+  const directory = await mkdtemp(path.join(tmpdir(), 'zapstick-probe-audio-'));
+  try {
+    const input = path.join(directory, 'source');
+    await writeFile(input, bytes, {flag:'wx', mode:0o600});
+    const text = await new Promise((resolve, reject) => {
+      const args = ['-v','error','-protocol_whitelist','file','-format_whitelist','ogg,mov,mp3,wav,aac,matroska,webm','-probesize','524288','-analyzeduration','2000000','-show_entries','format=format_name,duration,bit_rate:stream=codec_type,codec_name,sample_rate,channels,bit_rate','-of','json',input];
+      const child = spawn('ffprobe', args, {shell: false, windowsHide: true, stdio: ['ignore','pipe','ignore']});
+      let size = 0, failure; const parts = [];
+      const stop = () => { failure ??= invalid('audio_probe'); child.kill('SIGKILL'); };
+      const timer = setTimeout(stop, 10_000); timer.unref();
+      signal?.addEventListener('abort', stop, {once: true});
+      child.on('error', () => { failure ??= invalid('audio_probe'); });
+      child.stdout.on('data', chunk => { size += chunk.length; if (size > 16_384) stop(); else parts.push(chunk); });
+      child.once('close', code => { clearTimeout(timer); signal?.removeEventListener('abort', stop); if (failure || code !== 0) reject(failure ?? invalid('audio_probe')); else resolve(Buffer.concat(parts, size).toString('utf8')); });
+      if (signal?.aborted) stop();
+    });
+    let data;
+    try { data = JSON.parse(text); } catch { throw invalid('audio_probe'); }
+    const stream = (Array.isArray(data?.streams) ? data.streams : []).find(item => item?.codec_type === 'audio');
+    if (!stream) throw invalid('audio_probe');
+    const word = value => String(value ?? '').replace(/[^a-z0-9_,]/gi, '').slice(0, 40) || 'unknown';
+    const number = value => { const parsed = Number(value); return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0; };
+    const duration = number(data.format?.duration);
+    return {container: word(data.format?.format_name), codec: word(stream.codec_name), sampleRate: number(stream.sample_rate), channels: number(stream.channels),
+      bitRate: number(stream.bit_rate) || number(data.format?.bit_rate) || (duration ? Math.round(bytes.length * 8 / duration) : 0), duration, bytes: bytes.length,
+      magic: bytes.subarray(0, 12).toString('latin1').replace(/[^A-Za-z0-9 ]/g, '.')};
+  } finally { await rm(directory, {recursive:true, force:true}); }
+}

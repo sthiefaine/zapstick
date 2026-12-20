@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import { openAuthStore } from './auth.mjs';
-import { withSoundSticker, installSoundStickerDecoder, incomingStickerAudio, streamingSidecar } from './sound-adapter.mjs';
+import { withSoundSticker, installSoundStickerDecoder, incomingStickerAudio, incomingStickerFields, streamingSidecar } from './sound-adapter.mjs';
 import {downloadIncomingMedia} from './incoming-media.mjs';
 import { loadBaileysPrivately } from './private-console.mjs';
 import {botLocale} from './bot-copy.mjs';
@@ -20,13 +20,14 @@ const VIEW_ONCE_ENVELOPES = ['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMe
 const USER_MEDIA = ['stickerMessage', 'audioMessage', 'documentMessage', 'imageMessage', 'videoMessage', 'contactMessage', 'contactsArrayMessage', 'locationMessage', 'liveLocationMessage'];
 const audioDocument = message => typeof message?.mimetype === 'string' && /^(?:audio\/|application\/ogg(?:;|$))/i.test(message.mimetype)
   || typeof message?.fileName === 'string' && message.fileName.length <= 256 && /\.(?:mp3|m4a|aac|ogg|opus|wav|weba|webm)$/i.test(message.fileName.trim());
-function incomingContent(content) {
+function incomingContent(content, crossed = []) {
   for (let depth = 0; depth < 5 && content; depth++) {
     // These media were shared for a single viewing, not for reuse in a sticker.
     if (VIEW_ONCE_ENVELOPES.some(name => content[name]) || USER_MEDIA.some(name => content[name]?.viewOnce)) return undefined;
     if (content.pollUpdateMessage || USER_MEDIA.some(name => content[name]) || typeof content.conversation === 'string' || content.extendedTextMessage) return content;
     const wrappers = MESSAGE_ENVELOPES.filter(name => content[name]?.message);
     if (wrappers.length !== 1) return undefined;
+    crossed.push(wrappers[0]);
     content = content[wrappers[0]].message;
   }
   return undefined;
@@ -57,14 +58,14 @@ export function parseReverseMessage(message, connectedAt = 0) {
     || typeof key.id !== 'string' || !key.id || key.id.length > 160 || !Number.isFinite(timestamp)
     || timestamp < Math.max(connectedAt - 5, now - 120) || timestamp > now + 60) return undefined;
   const base = {recipient: key.remoteJid, providerMessageId: key.id, senderAliases: senderAliases(key)};
-  const content = incomingContent(message.message);
+  const wrappers = [], content = incomingContent(message.message, wrappers);
   const text = content?.conversation ?? content?.extendedTextMessage?.text;
   if (typeof text === 'string') {
     const normalized = text.trim();
     if (/^(?:\/?aide|\/?help)$/i.test(normalized)) return {...base, kind: 'help'};
     const language = /^\/(?:lang|language)(?:\s+(\S{1,24}))?$/i.exec(normalized);
     if (language) return {...base, kind: 'command', command: 'lang', locale: botLocale(language[1])};
-    const command = /^\/(create|end|cancel|menu|edit)$/i.exec(normalized)?.[1].toLowerCase();
+    const command = /^\/(create|end|cancel|menu|edit|diag)$/i.exec(normalized)?.[1].toLowerCase();
     if (command) return {...base, kind: 'command', command};
     return {...base, kind: 'text', text: normalized.slice(0, 1024)};
   }
@@ -77,7 +78,7 @@ export function parseReverseMessage(message, connectedAt = 0) {
     return {...base, kind:'poll_vote', pollMessageId, vote:{encIv:Buffer.from(vote.encIv), encPayload:Buffer.from(vote.encPayload)}};
   }
   const sticker = content?.stickerMessage;
-  if (sticker) return {...base, kind: 'sticker', sticker, audio: incomingStickerAudio(sticker), messageKey: {...key}};
+  if (sticker) return {...base, kind: 'sticker', sticker, audio: incomingStickerAudio(sticker), messageKey: {...key}, wrappers, fields: incomingStickerFields(sticker)};
   if (content?.audioMessage) return {...base, kind: 'audio', audio: content.audioMessage, mediaType: 'audio', messageKey: {...key}};
   if (content?.documentMessage && audioDocument(content.documentMessage)) return {...base, kind: 'audio', audio: content.documentMessage, mediaType: 'document', messageKey: {...key}};
   if (content && USER_MEDIA.some(name => content[name])) return {...base, kind: 'unsupported'};
