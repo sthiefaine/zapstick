@@ -21,8 +21,10 @@ export function protocolStatus(error) {
  * Zapstick's operational choices, not quotas approved by WhatsApp. State is
  * encrypted by the existing auth store, under its exclusive process lock. */
 export class TransportSafety {
-  constructor({read = () => undefined, write = () => {}, clock = Date.now, onEvent = () => {}} = {}) {
+  constructor({read = () => undefined, write = () => {}, clock = Date.now, onEvent = () => {}, readyDelayMs = 5_000} = {}) {
     Object.assign(this, {write, clock, onEvent});
+    // The wait between a connection and its first send; only tests shorten it.
+    this.readyDelay = Number.isSafeInteger(readyDelayMs) && readyDelayMs >= 0 ? readyDelayMs : 5_000;
     this.nowValue = Number(clock());
     if (!timestamp(this.nowValue)) throw unavailable();
     const saved = read();
@@ -31,7 +33,7 @@ export class TransportSafety {
         || !PAUSE_REASONS.has(saved.paused.reason) || !timestamp(saved.paused.at)
         || saved.paused.code !== undefined && (!Number.isInteger(saved.paused.code) || saved.paused.code < 100 || saved.paused.code > 599)))) throw unavailable();
     this.data = saved ?? {version: 1, paused: null, outbound: [], connections: [], errors: [], nextConnectAt: 0};
-    this.readyAt = this.now() + 5_000;
+    this.readyAt = this.now() + this.readyDelay;
   }
   now() { this.nowValue = Math.max(this.nowValue, Number(this.clock()) || 0); return this.nowValue; }
   report(event, code) { try { this.onEvent({event, ...(code !== undefined ? {code} : {})}); } catch {} }
@@ -90,7 +92,7 @@ export class TransportSafety {
     this.data.nextConnectAt = now + Math.min(30_000, 2_000 * 2 ** (this.data.connections.length - 1));
     this.persist();
   }
-  connected() { this.readyAt = this.now() + 5_000; }
+  connected() { this.readyAt = this.now() + this.readyDelay; }
   sendDelay() {
     if (this.isPaused()) throw unavailable();
     this.prune();

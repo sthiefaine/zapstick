@@ -7,12 +7,26 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import * as sdk from '@whiskeysockets/baileys';
 import { createWhatsAppTransport, parseClaimMessage } from '../src/transport.mjs';
-import { embeddedAudioBytes, withSoundSticker } from '../src/sound-adapter.mjs';
+import { embeddedAudioBytes, incomingStickerAudio, installSoundStickerDecoder, withSoundSticker } from '../src/sound-adapter.mjs';
 
 const code = randomBytes(16).toString('base64url');
 const jid = '33000000001@lid';
 const message = (overrides = {}) => ({ key: { id: 'incoming-test-id', remoteJid: jid, fromMe: false }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: `ZAP ${code}` }, ...overrides });
 const turn = () => new Promise(resolve => setImmediate(resolve));
+/** Every field of an encoded protobuf message, in order: [number, wire type, value]. */
+function fields(bytes) {
+  const out = [];
+  const varint = cursor => { let value = 0, shift = 0, byte; do { byte = bytes[cursor.at++]; value += (byte & 127) * 2 ** shift; shift += 7; } while (byte & 128); return value; };
+  for (const cursor = { at: 0 }; cursor.at < bytes.length;) {
+    const tag = varint(cursor), wire = tag % 8, number = Math.floor(tag / 8);
+    if (wire === 0) out.push([number, wire, varint(cursor)]);
+    else if (wire === 2) { const length = varint(cursor); out.push([number, wire, bytes.subarray(cursor.at, cursor.at + length)]); cursor.at += length; }
+    else if (wire === 1 || wire === 5) cursor.at += wire === 1 ? 8 : 4;
+    else throw new Error('Unexpected wire type.');
+  }
+  return out;
+}
+const field = (bytes, number) => fields(bytes).find(entry => entry[0] === number)?.[2];
 
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'zapstick-transport-test-'));
@@ -45,7 +59,7 @@ async function fixture(t, options = {}) {
       return sdk.proto.Message.fromObject({ stickerMessage: { url: 'https://fixture.invalid/sticker', directPath: '/sticker', fileSha256: Buffer.alloc(32, 1), mediaKey: Buffer.alloc(32, 4), isAnimated: content.isAnimated, width: 512, height: 512 } });
     }
   };
-  const transport = createWhatsAppTransport({ authDir: directory, authKey: randomBytes(32), onClaim: claim => { claims.push(claim); }, onReceipt: receipt => { receipts.push(receipt); }, soundEnabled: true, reconnect: false,
+  const transport = createWhatsAppTransport({ authDir: directory, authKey: randomBytes(32), onClaim: claim => { claims.push(claim); }, onReceipt: receipt => { receipts.push(receipt); }, soundEnabled: true, reconnect: false, readyDelayMs: 0,
     loadBaileys: async () => fake, authStoreFactory: () => authStore, ...options.transport });
   t.after(async () => { await transport.close(); await rm(directory, { recursive: true, force: true }); });
   return { transport, sockets, prepared, relayed, order, claims, receipts, webpPath, oggPath, get config() { return config; }, get closed() { return closed; },
@@ -53,7 +67,7 @@ async function fixture(t, options = {}) {
 }
 
 test('claim parser accepts canonical codes from individual PN/LID chats only', () => {
-  assert.deepEqual(parseClaimMessage(message()), { providerMessageId: 'incoming-test-id', recipient: jid, code });
+  assert.deepEqual(parseClaimMessage(message()), { providerMessageId: 'incoming-test-id', recipient: jid, code, senderAliases: [jid] });
   assert.equal(parseClaimMessage(message({ key: { id: 'id', remoteJid: '33000000001@s.whatsapp.net', fromMe: false } })).recipient, '33000000001@s.whatsapp.net');
   for (const invalid of [message({ key: { id: 'id', remoteJid: jid, fromMe: true } }), message({ key: { id: 'id', remoteJid: '123@g.us' } }), message({ key: { id: 'id', remoteJid: 'status@broadcast' } }), message({ message: { conversation: `ZAP ${code} extra` } }), message({ messageTimestamp: 0 }), message({ message: { conversation: 'ZAP ' + 'B'.repeat(22) } })]) assert.equal(parseClaimMessage(invalid, Date.now() / 1000), undefined);
 });
@@ -127,6 +141,36 @@ test('sound survives final Message encoding, and identical visuals keep independ
   assert.equal(embeddedAudioBytes(sdk.proto.Message.encode(first).finish()), undefined);
 });
 
+test('a sticker with sound travels as the official applications send it', async () => {
+  const content = sdk.generateWAMessageFromContent(jid, sdk.proto.Message.fromObject({ stickerMessage: { fileSha256: Buffer.alloc(32, 7), isAnimated: true }, messageContextInfo: { messageSecret: Buffer.alloc(32, 9) } }), { userJid: '33000000000@lid' }).message;
+  await withSoundSticker({ proto: sdk.proto, message: content, audio: { url: 'https://fixture.invalid/sound', mimetype: 'audio/ogg; codecs=opus', seconds: 2 } }, async () => {
+    const encoded = Buffer.from(sdk.proto.Message.encode(content).finish());
+    // Message 134 (wrapper) > 1 (message) > 26 (sticker): never a bare sticker beside it.
+    assert.equal(field(encoded, 26), undefined);
+    assert.deepEqual(field(encoded, 35), Buffer.from(sdk.proto.MessageContextInfo.encode(content.messageContextInfo).finish()));
+    const inner = field(field(encoded, 134), 1);
+    assert.deepEqual(fields(field(encoded, 134)).map(entry => entry[0]), [1]);
+    assert.deepEqual(fields(inner).map(entry => entry[0]), [26]);
+    const sticker = field(inner, 26);
+    assert.equal(sdk.proto.Message.StickerMessage.decode(sticker).isAnimated, true);
+    // The sticker ends with field 24 at zero, then its AudioMessage in field 26.
+    assert.deepEqual(fields(sticker).slice(-2).map(entry => entry.slice(0, 2)), [[24, 0], [26, 2]]);
+    assert.equal(field(sticker, 24), 0);
+    assert.equal(sdk.proto.Message.AudioMessage.decode(field(sticker, 26)).url, 'https://fixture.invalid/sound');
+    // The copy for the account's own devices nests the message and is wrapped as well.
+    const own = Buffer.from(sdk.proto.Message.encode({ deviceSentMessage: { destinationJid: jid, message: content } }).finish());
+    assert.deepEqual(embeddedAudioBytes(field(field(own, 31), 2)), field(sticker, 26));
+    // The decoder written from stickers received from phones reads it back.
+    installSoundStickerDecoder(sdk.proto);
+    const received = sdk.proto.Message.decode(encoded);
+    assert.equal(received.stickerMessage ?? null, null);
+    assert.equal(incomingStickerAudio(received.audioStickerMessage.message.stickerMessage).seconds, 2);
+    // The object the SDK reads to label the stanza still names a sticker.
+    assert.ok(content.stickerMessage);
+  });
+  assert.ok(field(Buffer.from(sdk.proto.Message.encode(content).finish()), 26), 'a silent sticker stays bare');
+});
+
 test('sound attachment is removed even when work fails', async () => {
   const content = sdk.proto.Message.fromObject({ stickerMessage: { fileSha256: Buffer.alloc(32, 5) } });
   await assert.rejects(withSoundSticker({ proto: sdk.proto, message: content, audio: { seconds: 1 } }, async () => { throw new Error('fixture failure'); }));
@@ -150,8 +194,11 @@ test('sound send uploads both media and embeds an AudioMessage in the final nati
   assert.equal(f.prepared.length, 2);
   const audio = sdk.proto.Message.AudioMessage.decode(embeddedAudioBytes(f.relayed[0].encoded));
   assert.equal(audio.mimetype, 'audio/ogg; codecs=opus');
-  assert.equal(audio.ptt, true);
+  // A voice-note flag makes an iPhone show the sound icon and play nothing.
+  assert.equal(Object.hasOwn(audio, 'ptt'), false);
   assert.equal(audio.seconds, 3);
+  assert.equal(field(f.relayed[0].encoded, 26), undefined);
+  assert.equal(f.relayed[0].content.stickerMessage.isAnimated, true);
   assert.equal(embeddedAudioBytes(sdk.proto.Message.encode(f.relayed[0].content).finish()), undefined);
 });
 

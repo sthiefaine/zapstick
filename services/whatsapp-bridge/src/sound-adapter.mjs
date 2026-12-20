@@ -1,19 +1,37 @@
 // Experimental wire-format adapter, isolated from the normal sticker path.
-// Investigated against Baileys 7.0.0-rc14 and the field-26 demonstration at:
-// github.com/DavidRamirez206/whatsapp-sound-sticker-bot/commit/d70e1784f4ad563fcc8d91925f811aad4d097f01
-// A successful encoding is not evidence of native playback on a phone.
-const INSTALLATION = Symbol.for('zapstick.sticker-audio.v1');
-const AUDIO_TAG = (26 << 3) | 2;
+// Baileys 7.0.0-rc14 declares neither field. The official applications send a
+// sticker with sound as Message field 134 (a FutureProofMessage) whose inner
+// message holds the StickerMessage, itself carrying the AudioMessage in field
+// 26 and a zero in field 24. WhatsApp Web builds the same wrapper when sending
+// (WhiskeySockets/Baileys issue 2932, pull requests 3064 and 3105). A sticker
+// sent bare, with field 26 alone, shows its sound icon on an iPhone and stays
+// silent. A successful encoding is not evidence of native playback on a phone.
+const INSTALLATION = Symbol.for('zapstick.sticker-audio.v2');
+const AUDIO_TAG = (26 << 3) | 2, PREMIUM_TAG = 24 << 3;
+const ENVELOPE_TAG = (134 << 3) | 2, INNER_MESSAGE_TAG = (1 << 3) | 2;
 
 export function installSoundStickerEncoder(proto) {
-  const schema = proto.Message.StickerMessage;
+  const schema = proto.Message.StickerMessage, root = proto.Message;
   if (schema.encode[INSTALLATION]) return schema.encode[INSTALLATION];
-  const bindings = new WeakMap(), original = schema.encode;
+  const bindings = new WeakMap(), original = schema.encode, originalMessage = root.encode;
   function encode(message, writer) {
     const result = original.call(this, message, writer);
     const audio = message && bindings.get(message);
-    if (audio) result.uint32(AUDIO_TAG).bytes(audio);
+    if (audio) result.uint32(PREMIUM_TAG).uint32(0).uint32(AUDIO_TAG).bytes(audio);
     return result;
+  }
+  // The JavaScript object keeps its stickerMessage, so the SDK still labels the
+  // stanza as a sticker; only the bytes move it into the wrapper. The copy sent
+  // to the account's own devices nests a Message and takes the same path.
+  function encodeMessage(message, writer) {
+    const sticker = message?.stickerMessage;
+    if (!sticker || !bindings.has(sticker)) return originalMessage.call(this, message, writer);
+    const rest = {...message};
+    delete rest.stickerMessage;
+    const result = originalMessage.call(this, rest, writer);
+    result.uint32(ENVELOPE_TAG).fork().uint32(INNER_MESSAGE_TAG).fork();
+    originalMessage.call(this, {stickerMessage: sticker}, result);
+    return result.ldelim().ldelim();
   }
   const installation = {
     attach(sticker, audioBytes) {
@@ -25,6 +43,7 @@ export function installSoundStickerEncoder(proto) {
   };
   Object.defineProperty(encode, INSTALLATION, { value: installation });
   schema.encode = encode;
+  root.encode = encodeMessage;
   return installation;
 }
 
@@ -64,8 +83,11 @@ function bytesField(bytes, field) {
   return found;
 }
 
+/** The audio of a sticker sent in its wrapper: Message 134, message 1,
+ * StickerMessage 26, AudioMessage 26. A bare sticker has none. */
 export function embeddedAudioBytes(encodedMessage) {
-  const sticker = bytesField(Buffer.from(encodedMessage), 26);
+  const envelope = bytesField(Buffer.from(encodedMessage), 134), inner = envelope && bytesField(envelope, 1);
+  const sticker = inner && bytesField(inner, 26);
   return sticker ? bytesField(sticker, 26) : undefined;
 }
 
@@ -77,7 +99,7 @@ export async function withSoundSticker({ proto, message, audio }, work) {
   const detach = installSoundStickerEncoder(proto).attach(sticker, audioBytes);
   try {
     const encoded = Buffer.from(proto.Message.encode(message).finish());
-    if (!embeddedAudioBytes(encoded)?.equals(audioBytes)) throw new Error('Sound sticker encoding did not preserve its audio.');
+    if (!embeddedAudioBytes(encoded)?.equals(audioBytes) || bytesField(encoded, 26)) throw new Error('Sound sticker encoding did not preserve its audio.');
     return await work();
   } finally { detach(); }
 }

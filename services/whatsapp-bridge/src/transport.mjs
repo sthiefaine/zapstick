@@ -90,7 +90,7 @@ export function createWhatsAppTransport({
   authDir, authKey, expectedNumber, soundEnabled = false, onClaim = async () => {}, onReceipt = async () => {}, onInbound = () => {},
   allowPairing = false, onQr, onState = noop, onDiagnostic = noop, paused = false,
   loadBaileys = loadBaileysPrivately, authStoreFactory = openAuthStore,
-  reconnect = true, connectionTimeoutMs = 45_000, sessionWatchMs = 0
+  reconnect = true, connectionTimeoutMs = 45_000, sessionWatchMs = 0, readyDelayMs = 5_000
 }) {
   let state = 'idle', stopped = false, socket, store, safety, baileys, connecting, reconnectTimer, connectionTimer;
   let watchTimer, releaseTimer, rejected;
@@ -193,7 +193,7 @@ export function createWhatsAppTransport({
     if (!baileys) { baileys = await loadBaileys(); installSoundStickerDecoder(baileys.proto); }
     if (stopped) return;
     if (!store) store = authStoreFactory({ authDir, authKey, initAuthCreds: baileys.initAuthCreds, BufferJSON: baileys.BufferJSON, proto: baileys.proto });
-    if (!safety) safety = new TransportSafety({read: () => store.readSafetyState?.(), write: value => store.saveSafetyState?.(value), onEvent: onDiagnostic});
+    if (!safety) safety = new TransportSafety({read: () => store.readSafetyState?.(), write: value => store.saveSafetyState?.(value), onEvent: onDiagnostic, readyDelayMs});
     if (paused) safety.pause('operator');
     const hold = safety.status().paused?.reason;
     if (hold && hold !== 'unstable_connection') { park(hold === 'logged_out' ? 'logged_out' : 'paused', 0); return; }
@@ -374,7 +374,9 @@ export function createWhatsAppTransport({
         const prepared = await baileys.prepareWAMessageMedia({ audio: ogg, mimetype: 'audio/ogg; codecs=opus', seconds: Math.max(1, Math.ceil(duration)) }, options);
         check();
         if (!prepared.audioMessage) throw failure('invalid_media', 'Audio upload did not produce a message.');
-        audio = { ...prepared.audioMessage, mimetype: 'audio/ogg; codecs=opus', seconds: Math.max(1, Math.ceil(duration)), ptt: true };
+        // Never a voice note: with that flag an iPhone shows the sound icon and plays nothing.
+        audio = { ...prepared.audioMessage, mimetype: 'audio/ogg; codecs=opus', seconds: Math.max(1, Math.ceil(duration)) };
+        delete audio.ptt;
       }
       const prepared = await baileys.prepareWAMessageMedia({ sticker: visual, isAnimated: kind === 'animated', width: 512, height: 512 }, options);
       check();
