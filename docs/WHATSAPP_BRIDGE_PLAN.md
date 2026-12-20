@@ -94,7 +94,7 @@ Validation serveur avant admission à l’envoi :
 - WAV PCM16 réellement valide, mono/stéréo, 8–96 kHz, ≤2,4 Mio et ≤10,1 secondes ; durée sonore cohérente avec le WebP au niveau de l’arrondi des échantillons.
 - Corps HTTP ≤4 Mio, manifeste ≤2 Kio, au plus deux fichiers. Ne pas se fier aux MIME, noms ou durées déclarés par le client.
 
-Le bridge convertit le WAV en Ogg/Opus avec un profil fixé après le test Android. Conserver les silences et le timing ; ne pas appliquer de deuxième gain ou décalage. Vérifier le signal décodé après conversion, en tenant compte du préremplissage Opus. [Encodeur FFmpeg Opus](https://ffmpeg.org/ffmpeg-codecs.html#libopus-1).
+Le bridge convertit le WAV en Ogg/Opus avec un profil fixé après le test Android. Ce profil est mono : la stéréo du mixage est moyennée, car un iPhone ne joue pas un son de sticker en stéréo. Conserver les silences et le timing ; ne pas appliquer de deuxième gain ou décalage. Vérifier le signal décodé après conversion, en tenant compte du préremplissage Opus. [Encodeur FFmpeg Opus](https://ffmpeg.org/ffmpeg-codecs.html#libopus-1).
 
 Isoler l’intégration dans un adaptateur `sendSoundSticker()`. Le [patch étudié](https://github.com/DavidRamirez206/whatsapp-sound-sticker-bot/blob/d70e1784f4ad563fcc8d91925f811aad4d097f01/src/sticker-audio-patch.js) associe le son au hash du WebP : deux visuels identiques avec des sons différents pourraient se croiser. Sérialiser toute la préparation et l’émission, nettoyer l’association en `finally` et tester ce cas. Préférer une association propre à chaque message si l’adaptateur le permet.
 

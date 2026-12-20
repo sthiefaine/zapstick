@@ -167,35 +167,42 @@ async function temporary(run) {
   finally { await rm(directory, {recursive: true, force: true}); }
 }
 async function missing(file) { await assert.rejects(access(file), {code: 'ENOENT'}); }
-function decode(file) {
-  const result = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'f32le', '-ar', '48000', '-ac', '2', 'pipe:1'], {maxBuffer: 1024 * 1024});
+/** Samples as float32, in the file's own channels unless a count is asked. */
+function decode(file, channels) {
+  const result = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'f32le', '-ar', '48000', ...(channels ? ['-ac', String(channels)] : []), 'pipe:1'], {maxBuffer: 1024 * 1024});
   assert.equal(result.status, 0, String(result.stderr));
   return result.stdout;
 }
-function rms(pcm, start, end, channel = 0) {
+function rms(pcm, start, end, channel = 0, channels = 1) {
   let sum = 0, count = 0;
   for (let frame = Math.round(start * 48000); frame < Math.round(end * 48000); frame++) {
-    const value = pcm.readFloatLE((frame * 2 + channel) * 4);sum += value * value;count++;
+    const value = pcm.readFloatLE((frame * channels + channel) * 4);sum += value * value;count++;
   }
   return Math.sqrt(sum / count);
 }
 
-test('real FFmpeg keeps the two already-edited excerpts, initial silence, stereo balance and final duration', {skip: !ffmpegAvailable && 'FFmpeg is not installed.'}, async () => {
+test('real FFmpeg keeps the two already-edited excerpts, initial silence and final duration, mixed down to one channel', {skip: !ffmpegAvailable && 'FFmpeg is not installed.'}, async () => {
   await temporary(async directory => {
-    const outputPath = path.join(directory, 'sound.ogg');
-    const result = await encodeOpus({inputPath: path.join(fixtures, 'two-excerpts.wav'), outputPath});
-    assert.deepEqual({...result, bytes: 0}, {mime: 'audio/ogg; codecs=opus', duration: .25, sampleRate: 48000, channels: 2, bytes: 0});
+    const inputPath = path.join(fixtures, 'two-excerpts.wav'), outputPath = path.join(directory, 'sound.ogg');
+    const result = await encodeOpus({inputPath, outputPath});
+    // The mix is stereo; the phones only play one channel.
+    assert.deepEqual({...result, bytes: 0}, {mime: 'audio/ogg; codecs=opus', duration: .25, sampleRate: 48000, channels: 1, bytes: 0});
     assert.ok(result.bytes > 100 && result.bytes <= MEDIA_LIMITS.opusBytes);
-    const pcm = decode(outputPath);
-    assert.equal(pcm.length / 8, 12000, 'pre-skip and end trimming preserve the exact audible sample count');
-    const first = rms(pcm, .04, .08), second = rms(pcm, .17, .21);
-    assert.ok(first > .2 && first < .36);assert.ok(second > .09 && second < .2);
+    const source = decode(inputPath, 2), pcm = decode(outputPath);
+    assert.equal(pcm.length / 4, 12000, 'pre-skip and end trimming preserve the exact audible sample count, in one channel');
+    // Neither side of the stereo mix is lost: the single channel is their average.
+    const average = Buffer.alloc(source.length / 2);
+    for (let frame = 0; frame < average.length / 4; frame++) average.writeFloatLE((source.readFloatLE(frame * 8) + source.readFloatLE(frame * 8 + 4)) / 2, frame * 4);
+    assert.ok(Math.abs(rms(source, .04, .08, 1, 2) / rms(source, .04, .08, 0, 2) - .5) < .04, 'the fixture is louder on the left');
+    for (const [start, end] of [[.04, .08], [.17, .21]]) {
+      const expected = rms(average, start, end), heard = rms(pcm, start, end);
+      assert.ok(expected > .05 && Math.abs(heard / expected - 1) < .1, `excerpt at ${start} s: ${heard} for ${expected}`);
+    }
     assert.ok(rms(pcm, .002, .012) < .005);assert.ok(rms(pcm, .12, .13) < .01);
-    assert.ok(Math.abs(rms(pcm, .04, .08, 1) / first - .5) < .04);
     if (ffprobeAvailable) {
       const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,sample_rate,channels', '-of', 'json', outputPath], {encoding: 'utf8'});
       assert.equal(probe.status, 0, probe.stderr);
-      assert.deepEqual(JSON.parse(probe.stdout).streams, [{codec_name: 'opus', sample_rate: '48000', channels: 2}]);
+      assert.deepEqual(JSON.parse(probe.stdout).streams, [{codec_name: 'opus', sample_rate: '48000', channels: 1}]);
     }
   });
 });
@@ -206,7 +213,7 @@ test('a muted mix stays muted and mono 44.1kHz is normalized without moving its 
     await writeFile(inputPath, wav({rate: 44100, channels: 1}));
     const result = await encodeOpus({inputPath, outputPath});
     assert.equal(result.channels, 1);assert.equal(result.duration, .25);
-    const pcm = decode(outputPath);assert.equal(pcm.length / 8, 12000);
+    const pcm = decode(outputPath);assert.equal(pcm.length / 4, 12000);
     assert.ok(rms(pcm, 0, .25) < .00001);
   });
 });

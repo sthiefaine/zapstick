@@ -211,6 +211,9 @@ async function readWav(filePath) {
 }
 
 // Check the encoder's actual Ogg stream, including its final granule position.
+// One channel, whatever the mix holds: the official applications send mono
+// Opus, and an iPhone shows the sound icon of a stereo clip without playing it.
+const OPUS_CHANNELS = 1;
 // Opus pre-skip is not audible duration and must not shift the user's montage.
 function checkOpus(buffer, audio) {
   let offset = 0, sequence = 0, serial, preSkip, finalGranule;
@@ -225,7 +228,7 @@ function checkOpus(buffer, audio) {
     if (body + bytes > buffer.length) invalid();
     if (serial === undefined) {
       if (flags !== 2 || bytes !== 19 || buffer.toString('ascii', body, body + 8) !== 'OpusHead'
-        || buffer[body + 8] !== 1 || buffer[body + 9] !== audio.channels
+        || buffer[body + 8] !== 1 || buffer[body + 9] !== OPUS_CHANNELS
         || buffer.readUInt32LE(body + 12) !== 48000 || buffer[body + 18] !== 0) invalid();
       serial = stream;
       preSkip = buffer.readUInt16LE(body + 10);
@@ -264,7 +267,7 @@ export async function encodeOpus({inputPath, outputPath, signal} = {}) {
         '-protocol_whitelist', 'pipe', '-f', 'wav', '-i', 'pipe:0',
         '-map', '0:a:0', '-vn', '-sn', '-dn', '-map_metadata', '-1',
         '-c:a', 'libopus', '-application', 'audio', '-b:a', '64000', '-vbr', 'on',
-        '-ar', '48000', '-ac', String(audio.channels), '-frame_duration', '20',
+        '-ar', '48000', '-ac', String(OPUS_CHANNELS), '-frame_duration', '20',
         '-threads', '1', '-t', String(MEDIA_LIMITS.soundSeconds), '-f', 'ogg', 'pipe:1',
       ];
       const child = spawn('ffmpeg', args, {shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
@@ -308,7 +311,7 @@ export async function encodeOpus({inputPath, outputPath, signal} = {}) {
     await output.sync();
     if (signal?.aborted) throw encoderError('encoding_cancelled', 'Audio encoding cancelled.', 499);
     committed = true;
-    return {mime: 'audio/ogg; codecs=opus', duration: audio.duration, sampleRate: 48000, channels: audio.channels, bytes: encoded.length};
+    return {mime: 'audio/ogg; codecs=opus', duration: audio.duration, sampleRate: 48000, channels: OPUS_CHANNELS, bytes: encoded.length};
   } finally {
     try { await output?.close(); }
     finally {
