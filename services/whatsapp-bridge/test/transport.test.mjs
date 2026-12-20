@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
+import { createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import * as sdk from '@whiskeysockets/baileys';
 import { createWhatsAppTransport, parseClaimMessage } from '../src/transport.mjs';
-import { embeddedAudioBytes, incomingStickerAudio, installSoundStickerDecoder, withSoundSticker } from '../src/sound-adapter.mjs';
+import { embeddedAudioBytes, incomingStickerAudio, installSoundStickerDecoder, streamingSidecar, withSoundSticker } from '../src/sound-adapter.mjs';
 
 const code = randomBytes(16).toString('base64url');
 const jid = '33000000001@lid';
@@ -55,6 +55,11 @@ async function fixture(t, options = {}) {
     async prepareWAMessageMedia(content) {
       prepared.push(content);
       if (options.prepare) await options.prepare(content);
+      if (content.audio && options.encryptAudio) {
+        const upload = await sdk.encryptedStream(content.audio, 'audio');
+        await rm(upload.encFilePath, { force: true });
+        return sdk.proto.Message.fromObject({ audioMessage: { url: 'https://fixture.invalid/audio', directPath: '/audio', fileSha256: upload.fileSha256, fileEncSha256: upload.fileEncSha256, mediaKey: upload.mediaKey, mimetype: content.mimetype, seconds: content.seconds } });
+      }
       if (content.audio) return sdk.proto.Message.fromObject({ audioMessage: { url: 'https://fixture.invalid/audio', directPath: '/audio', fileSha256: Buffer.alloc(32, 2), mediaKey: Buffer.alloc(32, 3), mimetype: content.mimetype, seconds: content.seconds } });
       return sdk.proto.Message.fromObject({ stickerMessage: { url: 'https://fixture.invalid/sticker', directPath: '/sticker', fileSha256: Buffer.alloc(32, 1), mediaKey: Buffer.alloc(32, 4), isAnimated: content.isAnimated, width: 512, height: 512 } });
     }
@@ -200,6 +205,43 @@ test('sound send uploads both media and embeds an AudioMessage in the final nati
   assert.equal(field(f.relayed[0].encoded, 26), undefined);
   assert.equal(f.relayed[0].content.stickerMessage.isAnimated, true);
   assert.equal(embeddedAudioBytes(sdk.proto.Message.encode(f.relayed[0].content).finish()), undefined);
+});
+
+test('the streaming sidecar authenticates each 64 KiB of the ciphertext the SDK uploads', async () => {
+  for (const size of [1, 4096, 65_536, 70_000, 200_000]) {
+    const audio = randomBytes(size), upload = await sdk.encryptedStream(audio, 'audio');
+    // The uploaded file: the ciphertext, then its 10-byte authentication code.
+    const body = (await readFile(upload.encFilePath)).subarray(0, -10);
+    await rm(upload.encFilePath, { force: true });
+    const sidecar = await streamingSidecar({ sdk, audio, mediaKey: upload.mediaKey, fileEncSha256: upload.fileEncSha256 });
+    assert.equal(sidecar.length, 10 * Math.ceil(body.length / 65_536), `${size} bytes`);
+    // What a streaming reader does with chunk n alone: authenticate it with the
+    // 16 bytes before it, which are also all it needs to decrypt it.
+    const { iv, cipherKey, macKey } = await sdk.getMediaKeys(upload.mediaKey, 'audio');
+    const plain = [];
+    for (let start = 0, index = 0; start < body.length; start += 65_536, index++) {
+      const previous = start ? body.subarray(start - 16, start) : iv, chunk = body.subarray(start, start + 65_536), last = start + 65_536 >= body.length;
+      assert.deepEqual(sidecar.subarray(index * 10, index * 10 + 10), createHmac('sha256', macKey).update(previous).update(chunk).digest().subarray(0, 10), `${size} bytes, chunk ${index}`);
+      const decipher = createDecipheriv('aes-256-cbc', cipherKey, previous).setAutoPadding(last);
+      plain.push(decipher.update(chunk), decipher.final());
+    }
+    assert.deepEqual(Buffer.concat(plain), audio, `${size} bytes decrypt chunk by chunk`);
+    // A sidecar is only ever given for the exact bytes that were uploaded.
+    assert.equal(await streamingSidecar({ sdk, audio: Buffer.concat([audio, Buffer.from([0])]), mediaKey: upload.mediaKey, fileEncSha256: upload.fileEncSha256 }), undefined);
+    assert.equal(await streamingSidecar({ sdk, audio, mediaKey: randomBytes(32), fileEncSha256: upload.fileEncSha256 }), undefined);
+  }
+  assert.equal(await streamingSidecar({ sdk, audio: Buffer.from('OggS'), mediaKey: Buffer.alloc(32, 3) }), undefined);
+});
+
+test('a sent sound carries the sidecar of its upload, and goes without one when it cannot be proved', async t => {
+  const proved = await fixture(t, { encryptAudio: true }); await proved.open();
+  await proved.transport.send({ recipient: jid, webpPath: proved.webpPath, oggPath: proved.oggPath, kind: 'animated', duration: 2 });
+  const audio = sdk.proto.Message.AudioMessage.decode(embeddedAudioBytes(proved.relayed[0].encoded));
+  assert.equal(audio.streamingSidecar.length, 10);
+  assert.deepEqual(Buffer.from(audio.streamingSidecar), await streamingSidecar({ sdk, audio: Buffer.from('OggSfixture-opus'), mediaKey: audio.mediaKey, fileEncSha256: audio.fileEncSha256 }));
+  const unknown = await fixture(t); await unknown.open();
+  await unknown.transport.send({ recipient: jid, webpPath: unknown.webpPath, oggPath: unknown.oggPath, kind: 'animated', duration: 2 });
+  assert.equal(Object.hasOwn(sdk.proto.Message.AudioMessage.decode(embeddedAudioBytes(unknown.relayed[0].encoded)), 'streamingSidecar'), false);
 });
 
 test('disabled sound fails explicitly instead of sending a muted sticker', async t => {

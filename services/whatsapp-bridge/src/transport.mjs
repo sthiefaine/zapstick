@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import { openAuthStore } from './auth.mjs';
-import { withSoundSticker, installSoundStickerDecoder, incomingStickerAudio } from './sound-adapter.mjs';
+import { withSoundSticker, installSoundStickerDecoder, incomingStickerAudio, streamingSidecar } from './sound-adapter.mjs';
 import {downloadIncomingMedia} from './incoming-media.mjs';
 import { loadBaileysPrivately } from './private-console.mjs';
 import {botLocale} from './bot-copy.mjs';
@@ -377,6 +377,10 @@ export function createWhatsAppTransport({
         // Never a voice note: with that flag an iPhone shows the sound icon and plays nothing.
         audio = { ...prepared.audioMessage, mimetype: 'audio/ogg; codecs=opus', seconds: Math.max(1, Math.ceil(duration)) };
         delete audio.ptt;
+        // Native stickers carry one, for a phone that streams the sound. Sent without it if it cannot be computed.
+        const sidecar = await streamingSidecar({ sdk: baileys, audio: ogg, mediaKey: audio.mediaKey, fileEncSha256: audio.fileEncSha256 }).catch(() => undefined);
+        check();
+        if (sidecar) audio.streamingSidecar = sidecar;
       }
       const prepared = await baileys.prepareWAMessageMedia({ sticker: visual, isAnimated: kind === 'animated', width: 512, height: 512 }, options);
       check();

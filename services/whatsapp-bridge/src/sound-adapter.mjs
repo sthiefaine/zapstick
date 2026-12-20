@@ -6,6 +6,8 @@
 // (WhiskeySockets/Baileys issue 2932, pull requests 3064 and 3105). A sticker
 // sent bare, with field 26 alone, shows its sound icon on an iPhone and stays
 // silent. A successful encoding is not evidence of native playback on a phone.
+import {createCipheriv, createHash, createHmac} from 'node:crypto';
+
 const INSTALLATION = Symbol.for('zapstick.sticker-audio.v2');
 const AUDIO_TAG = (26 << 3) | 2, PREMIUM_TAG = 24 << 3;
 const ENVELOPE_TAG = (134 << 3) | 2, INNER_MESSAGE_TAG = (1 << 3) | 2;
@@ -89,6 +91,31 @@ export function embeddedAudioBytes(encodedMessage) {
   const envelope = bytesField(Buffer.from(encodedMessage), 134), inner = envelope && bytesField(envelope, 1);
   const sticker = inner && bytesField(inner, 26);
   return sticker ? bytesField(sticker, 26) : undefined;
+}
+
+const SIDECAR_CHUNK = 64 * 1024;
+/** The streaming sidecar that the audio of a native sticker carries: one
+ * 10-byte HMAC-SHA256 for each 64 KiB of the encrypted file, each over the
+ * chunk and the 16 bytes before it (the IV for the first). A phone that
+ * streams the sound instead of downloading it whole checks every chunk against
+ * it, and reports a download error when there is none.
+ * The SDK encrypts and uploads without keeping the ciphertext, so the same
+ * bytes are encrypted again with the same key. Nothing is returned unless that
+ * ciphertext hashes to the uploaded one: a sidecar describing other bytes makes
+ * the phone refuse the sound. */
+export async function streamingSidecar({sdk, audio, mediaKey, fileEncSha256}) {
+  if (!audio?.length || mediaKey?.length !== 32 || fileEncSha256?.length !== 32) return undefined;
+  const {iv, cipherKey, macKey} = await sdk.getMediaKeys(Buffer.from(mediaKey), 'audio');
+  const cipher = createCipheriv('aes-256-cbc', cipherKey, iv);
+  const encrypted = Buffer.concat([cipher.update(audio), cipher.final()]);
+  const mac = createHmac('sha256', macKey).update(iv).update(encrypted).digest().subarray(0, 10);
+  if (!createHash('sha256').update(encrypted).update(mac).digest().equals(Buffer.from(fileEncSha256))) return undefined;
+  const parts = [];
+  for (let start = 0; start < encrypted.length; start += SIDECAR_CHUNK) {
+    const previous = start ? encrypted.subarray(start - 16, start) : iv;
+    parts.push(createHmac('sha256', macKey).update(previous).update(encrypted.subarray(start, start + SIDECAR_CHUNK)).digest().subarray(0, 10));
+  }
+  return Buffer.concat(parts);
 }
 
 /** Bind by the actual generated StickerMessage instance, never by WebP hash.
