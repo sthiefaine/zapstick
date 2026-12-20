@@ -88,42 +88,61 @@ function database(): Promise<IDBDatabase> {
     };
   });
 }
-/** Safari backs a Blob read from IndexedDB with files that belong to the
- * record, and deletes them when that record is written again. The Blob still
- * held by the page then fails every read with "NotFoundError: The object can
- * not be found here.": the next save cannot check a sound, and pictures stop
- * loading. Other engines keep such a Blob alive themselves. */
-const storeOwnsReadBlobs = () => typeof navigator !== 'undefined' && /^Apple/.test(navigator.vendor ?? '');
-/** The same data with every Blob copied into one that belongs to the page. A
- * Blob that cannot be read is kept as it is. */
-export async function ownBlobs<T>(value: T): Promise<T> {
-  if (value instanceof Blob) {
-    try {
-      const bytes = await value.arrayBuffer();
-      return (typeof File !== 'undefined' && value instanceof File ? new File([bytes], value.name, {type: value.type, lastModified: value.lastModified}) : new Blob([bytes], {type: value.type})) as T;
-    } catch { return value; }
-  }
-  if (Array.isArray(value)) return await Promise.all(value.map(item => ownBlobs(item))) as T;
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
-    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await ownBlobs(item)] as const))) as T;
+/** Safari's engine cannot be trusted with a Blob in IndexedDB. In a private
+ * window the write fails ("Error preparing Blob/File data to be stored in
+ * object store"). In a normal one the Blob that is read back lives in files
+ * that belong to the record and are deleted when the record is written again:
+ * every later read of it fails with "NotFoundError: The object can not be found
+ * here.", so the next save cannot check a sound and pictures stop loading.
+ * There, media are stored as plain bytes and rebuilt into Blobs that belong to
+ * the page. Other engines keep their Blobs, which they load lazily from disk. */
+const storesBytes = () => typeof navigator !== 'undefined' && /^Apple/.test(navigator.vendor ?? '');
+type StoredBlob = {zapstickBlob: 1; type: string; bytes: ArrayBuffer; name?: string; lastModified?: number};
+const isStoredBlob = (value: unknown): value is StoredBlob => !!value && typeof value === 'object' && (value as StoredBlob).zapstickBlob === 1
+  && (value as StoredBlob).bytes instanceof ArrayBuffer && typeof (value as StoredBlob).type === 'string';
+const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+const isFile = (value: Blob): value is File => typeof File !== 'undefined' && value instanceof File;
+/** The same data with every Blob replaced by its bytes. A Blob that cannot be read fails the save. */
+export async function packBlobs<T>(value: T): Promise<T> {
+  if (value instanceof Blob) return {zapstickBlob: 1, type: value.type, bytes: await value.arrayBuffer(), ...(isFile(value) ? {name: value.name, lastModified: value.lastModified} : {})} as T;
+  if (Array.isArray(value)) return await Promise.all(value.map(item => packBlobs(item))) as T;
+  if (plain(value)) return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await packBlobs(item)] as const))) as T;
   return value;
 }
-/** Read inside the operation queue, so no write can replace the record before its Blobs are copied. */
-const readOwned = <T>(value: T): Promise<T> | T => storeOwnsReadBlobs() ? ownBlobs(value) : value;
+/** The reverse: stored bytes become Blobs again. With `own`, a Blob left by an
+ * earlier version is copied out of the store's files; one that can no longer be
+ * read is kept as it is. */
+export async function unpackBlobs<T>(value: T, own = false): Promise<T> {
+  if (isStoredBlob(value)) return (value.name !== undefined && typeof File !== 'undefined' ? new File([value.bytes], value.name, {type: value.type, lastModified: value.lastModified}) : new Blob([value.bytes], {type: value.type})) as T;
+  if (value instanceof Blob) {
+    if (!own) return value;
+    try {
+      const bytes = await value.arrayBuffer();
+      return (isFile(value) ? new File([bytes], value.name, {type: value.type, lastModified: value.lastModified}) : new Blob([bytes], {type: value.type})) as T;
+    } catch { return value; }
+  }
+  if (Array.isArray(value)) return await Promise.all(value.map(item => unpackBlobs(item, own))) as T;
+  if (plain(value)) return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await unpackBlobs(item, own)] as const))) as T;
+  return value;
+}
+/** Both run inside the operation queue: no write can replace a record while its media are being read. */
+const stored = <T>(value: T): Promise<T> | T => storesBytes() ? packBlobs(value) : value;
+const restored = <T>(value: T): Promise<T> => unpackBlobs(value, storesBytes());
 export function loadCollection(): Promise<Collection> {
   return ordered(async () => {
     const db = await database();
-    return readOwned(await new Promise<Collection>((resolve, reject) => {
+    const saved = await new Promise<unknown>((resolve, reject) => {
       const request = db.transaction('workspace').objectStore('workspace').get(KEY);
-      request.onsuccess = () => resolve(normalizeFolders(removeExamples(request.result ?? initialCollection())));
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(new Error('Impossible de lire la collection locale.'));
-    }));
+    });
+    return normalizeFolders(removeExamples(await restored(saved as Collection | undefined) ?? initialCollection()));
   });
 }
 export function readAudioLibraryRecords(): Promise<unknown> {
   return ordered(async () => {
     const db = await database();
-    return readOwned(await new Promise<unknown>((resolve, reject) => {
+    return restored(await new Promise<unknown>((resolve, reject) => {
       const request = db.transaction('workspace').objectStore('workspace').get('audio-library');
       request.onsuccess = () => resolve(request.result ?? []);
       request.onerror = () => reject(new Error('Impossible de lire les sons enregistrés.'));
@@ -137,6 +156,25 @@ export function updateAudioLibraryRecords(update: (current: unknown) => unknown)
     if (generation !== writeGeneration) throw cancelled();
     const db = await database();
     if (generation !== writeGeneration) throw cancelled();
+    if (storesBytes()) {
+      // Turning a Blob into bytes is asynchronous, and a transaction does not
+      // wait: read, then write. This queue keeps the two together in this tab.
+      const current = await restored(await new Promise<unknown>((resolve, reject) => {
+        const request = db.transaction('workspace').objectStore('workspace').get('audio-library');
+        request.onsuccess = () => resolve(request.result ?? []);
+        request.onerror = () => reject(new Error('Impossible d’enregistrer ce son sur cet appareil.'));
+      }));
+      if (generation !== writeGeneration) throw cancelled();
+      const next = update(current), record = await packBlobs(next);
+      if (generation !== writeGeneration) throw cancelled();
+      return new Promise<unknown>((resolve, reject) => {
+        const tx = db.transaction('workspace', 'readwrite');
+        tx.objectStore('workspace').put(record, 'audio-library');
+        tx.oncomplete = () => resolve(next);
+        tx.onerror = () => reject(new Error('Impossible d’enregistrer ce son sur cet appareil.'));
+        tx.onabort = () => reject(new Error('Enregistrement du son interrompu.'));
+      });
+    }
     return new Promise<unknown>((resolve, reject) => {
       const tx = db.transaction('workspace', 'readwrite'), records = tx.objectStore('workspace');
       let next: unknown;
@@ -175,11 +213,14 @@ export function saveCollection(value: Collection): Promise<void> {
       for (const layer of layers ?? []) await validateStickerSound(layer);
     }
     if (generation !== writeGeneration) return;
+    // Read before the transaction opens: it would close while a Blob is awaited.
+    const record = await stored(normalizeFolders(value));
+    if (generation !== writeGeneration) return;
     const db = await database();
     if (generation !== writeGeneration) return;
     return new Promise<void>((resolve, reject) => {
       const tx = db.transaction('workspace', 'readwrite');
-      tx.objectStore('workspace').put(normalizeFolders(value), KEY);
+      tx.objectStore('workspace').put(record, KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(new Error('Espace de stockage insuffisant. Télécharge une sauvegarde.'));
       tx.onabort = () => reject(new Error('Sauvegarde interrompue.'));
@@ -188,11 +229,11 @@ export function saveCollection(value: Collection): Promise<void> {
 }
 export type SyncRecordKey='sync-credentials'|'sync-journal'|'sync-pairing';
 export function readSyncRecord<T>(key:SyncRecordKey):Promise<T|undefined>{
- return ordered(async()=>{const db=await database();return new Promise((resolve,reject)=>{const request=db.transaction('workspace').objectStore('workspace').get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(new Error('Impossible de lire la synchronisation.'));});});
+ return ordered(async()=>{const db=await database();return restored(await new Promise<T|undefined>((resolve,reject)=>{const request=db.transaction('workspace').objectStore('workspace').get(key);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(new Error('Impossible de lire la synchronisation.'));}));});
 }
 export function writeSyncRecord(key:SyncRecordKey,value:unknown):Promise<void>{
  const generation=writeGeneration;
- return ordered(async()=>{if(generation!==writeGeneration)return;const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite');if(value===undefined)tx.objectStore('workspace').delete(key);else tx.objectStore('workspace').put(value,key);tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(new Error('Impossible d’enregistrer la synchronisation.'));});});
+ return ordered(async()=>{if(generation!==writeGeneration)return;const record=await stored(value);if(generation!==writeGeneration)return;const db=await database();return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite');if(record===undefined)tx.objectStore('workspace').delete(key);else tx.objectStore('workspace').put(record,key);tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(new Error('Impossible d’enregistrer la synchronisation.'));});});
 }
 /** Apply the remote collection, sound library and merge baseline together.
  * A crash cannot leave a new baseline paired with the old collection. */
@@ -200,8 +241,11 @@ export function commitSynchronizedWorkspace(value:RestoredBackup,journal:unknown
  const generation=writeGeneration;
  return ordered(async()=>{
   if(generation!==writeGeneration)throw new DOMException('Aborted','AbortError');
+  const {audioLibrary,...collection}=value;
+  const [savedCollection,savedLibrary,savedJournal]=await Promise.all([stored(normalizeFolders(collection)),stored(audioLibrary??[]),stored(journal)]);
+  if(generation!==writeGeneration)throw new DOMException('Aborted','AbortError');
   const db=await database();
-  return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite'),store=tx.objectStore('workspace');const {audioLibrary,...collection}=value;store.put(normalizeFolders(collection),KEY);store.put(audioLibrary??[],'audio-library');store.put(journal,'sync-journal');tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(new Error('Impossible d’enregistrer la collection synchronisée.'));});
+  return new Promise((resolve,reject)=>{const tx=db.transaction('workspace','readwrite'),store=tx.objectStore('workspace');store.put(savedCollection,KEY);store.put(savedLibrary,'audio-library');store.put(savedJournal,'sync-journal');tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(new Error('Impossible d’enregistrer la collection synchronisée.'));});
  });
 }
 /** Erase all local media records and Zapstick preferences, without deleting downloaded files. */
