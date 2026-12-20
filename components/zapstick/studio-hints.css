@@ -1,0 +1,4 @@
+/* Hints of the editor that live in the tool they concern (studio.tsx). */
+.timeline-issue{display:flex;align-items:center;gap:10px;margin:8px 0;padding:6px 6px 6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);color:var(--muted);font-size:13px;line-height:1.4}
+.timeline-issue>span{flex:1;min-width:0}
+.timeline-issue>button{flex:none;min-height:44px;padding:0 12px;border:1.5px solid var(--control-border);border-radius:10px;background:var(--surface);color:var(--ink);font-size:13px;font-weight:650}

@@ -4,6 +4,7 @@ import {useEffect,useId,useMemo,useRef,useState,type CSSProperties,type Keyboard
 import {usePreferences} from '@/components/preferences-provider';
 import {formatTimelineTime} from '@/lib/stickers/timeline';
 import {moveAudioExcerpt,moveAudioExcerptHandle,normalizeAudioExcerpt,type AudioExcerpt,type AudioExcerptEdge} from '@/lib/stickers/audio-timeline';
+import {capturePointer,releasePointer} from './pointer-capture';
 import styles from './audio-excerpt-timeline.module.css';
 
 type Props={buffer:AudioBuffer;sourceDuration?:number;bufferStart?:number;selection:AudioExcerpt;maximum:number;trackNumber:number;disabled:boolean;onChange:(selection:AudioExcerpt)=>void};
@@ -28,7 +29,7 @@ export function AudioExcerptTimeline({buffer,sourceDuration=buffer.duration,buff
  const largest=Math.max(.01,...peaks);
  function down(event:PointerEvent<HTMLButtonElement>,kind:Drag['kind']){
   if(blocked)return;
-  event.preventDefault();event.stopPropagation();event.currentTarget.focus({preventScroll:true});event.currentTarget.setPointerCapture(event.pointerId);
+  event.preventDefault();event.stopPropagation();event.currentTarget.focus({preventScroll:true});capturePointer(event.currentTarget,event.pointerId);
   drag.current={pointer:event.pointerId,kind,x:event.clientX,selection:current};
  }
  function move(event:PointerEvent<HTMLButtonElement>){
@@ -39,7 +40,7 @@ export function AudioExcerptTimeline({buffer,sourceDuration=buffer.duration,buff
  }
  function release(event:PointerEvent<HTMLButtonElement>){
   drag.current=null;
-  if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
+  releasePointer(event.currentTarget,event.pointerId);
  }
  function key(event:KeyboardEvent<HTMLButtonElement>,kind:Drag['kind']){
   if(blocked)return;

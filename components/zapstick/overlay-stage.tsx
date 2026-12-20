@@ -4,6 +4,7 @@ import {useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent,
 import {usePreferences} from '@/components/preferences-provider';
 import {layoutText, moveEmoji, normalizeEmojis, normalizeTextStyle, paintOverlays, type EmojiOverlay, type TextLayout} from '@/lib/stickers/overlays';
 import type {OverlayControlProps} from './text-style-controls';
+import {capturePointer, releasePointer} from './pointer-capture';
 import styles from './text-style-controls.module.css';
 
 type Props = OverlayControlProps & {interactive?: boolean};
@@ -36,7 +37,7 @@ export function OverlayStage({text, textStyle, emojis = EMPTY_EMOJIS, selectedId
   function pointerDown(event: PointerEvent<HTMLButtonElement>, id: string, x: number, y: number) {
     if (disabled) return;
     event.stopPropagation();event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    capturePointer(event.currentTarget, event.pointerId);
     event.currentTarget.focus({preventScroll: true});onSelect(id);
     drag.current = {pointerId: event.pointerId, id, clientX: event.clientX, clientY: event.clientY, x, y};
   }
@@ -49,7 +50,7 @@ export function OverlayStage({text, textStyle, emojis = EMPTY_EMOJIS, selectedId
   function pointerEnd(event: PointerEvent<HTMLButtonElement>) {
     event.stopPropagation();
     if (drag.current?.pointerId === event.pointerId) drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    releasePointer(event.currentTarget, event.pointerId);
   }
   function keyDown(event: KeyboardEvent<HTMLButtonElement>, id: string, x: number, y: number) {
     event.stopPropagation();

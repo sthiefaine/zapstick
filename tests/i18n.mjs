@@ -28,6 +28,13 @@ test('two-track controls, preview actions and conditional WhatsApp audio help co
  for(const locale of config.SUPPORTED_LOCALES)for(const source of studioSources){assert.ok(studioTranslations[locale][source]?.trim(),`${locale}: ${source}`);assert.equal(messages.translate(locale,source),studioTranslations[locale][source]);}
  assert.equal(messages.translate('en','Volume de la piste {number}',{number:2}),'Track 2 volume');
 });
+const {resilienceSources,resilienceTranslations}=loadTS('lib/i18n/resilience-translations.ts');
+test('preview states, the storage indicator and tool hints cover all eight languages',()=>{
+ assert.equal(new Set(resilienceSources).size,resilienceSources.length);
+ for(const locale of config.SUPPORTED_LOCALES)for(const source of resilienceSources){assert.ok(resilienceTranslations[locale][source]?.trim(),`${locale}: ${source}`);assert.equal(messages.translate(locale,source),resilienceTranslations[locale][source]);}
+ assert.equal(messages.translate('en','Touche pour lire'),'Tap to play');
+ assert.equal(messages.translate('de','Enregistrement impossible sur cet appareil.'),'Speichern auf diesem Gerät nicht möglich.');
+});
 test('audio labels and errors are translated in all eight languages',()=>{
  assert.ok(audioSources.length>=50);
  for(const locale of config.SUPPORTED_LOCALES)for(const source of audioSources){assert.ok(audioTranslations[locale][source]?.trim(),`${locale}: ${source}`);assert.equal(messages.translate(locale,source),audioTranslations[locale][source]);}
@@ -59,7 +66,7 @@ test('locale normalization and links use canonical language codes',()=>{
  assert.equal(config.localizedPath('/legal','de'),'/de/legal');
 });
 test('every literal translation call in the app has a translation source',()=>{
- const files=['components/zapstick/slack-download.tsx','components/zapstick/pairing-scanner.tsx','components/zapstick/collection-sync.tsx','components/zapstick/whatsapp-transfer.tsx','components/zapstick/color-wheel.tsx','components/zapstick/zapstick-app.tsx','components/zapstick/collections-board.tsx','components/zapstick/share-zapstick.tsx','components/zapstick/animated-downloads.tsx','components/zapstick/background-removal-control.tsx','components/zapstick/home-memes.tsx','components/zapstick/media-import-card.tsx','components/language-switcher.tsx','components/zapstick/text-style-controls.tsx','components/zapstick/overlay-stage.tsx','components/zapstick/studio.tsx','components/zapstick/framing-controls.tsx','components/zapstick/animation-timeline.tsx','components/zapstick/audio-excerpt-timeline.tsx','components/zapstick/privacy-settings.tsx','components/zapstick/privacy-document.tsx'];
+ const files=['components/zapstick/slack-download.tsx','components/zapstick/pairing-scanner.tsx','components/zapstick/collection-sync.tsx','components/zapstick/whatsapp-transfer.tsx','components/zapstick/color-wheel.tsx','components/zapstick/zapstick-app.tsx','components/zapstick/collections-board.tsx','components/zapstick/share-zapstick.tsx','components/zapstick/animated-downloads.tsx','components/zapstick/background-removal-control.tsx','components/zapstick/home-memes.tsx','components/zapstick/media-import-card.tsx','components/language-switcher.tsx','components/zapstick/text-style-controls.tsx','components/zapstick/overlay-stage.tsx','components/zapstick/studio.tsx','components/zapstick/framing-controls.tsx','components/zapstick/animation-timeline.tsx','components/zapstick/audio-excerpt-timeline.tsx','components/zapstick/privacy-settings.tsx','components/zapstick/privacy-document.tsx','components/zapstick/stage-state.tsx'];
  files.push(...['sound-controls.tsx','sound-download.tsx','sound-downloads.tsx'].map(file=>`components/zapstick/${file}`).filter(file=>fs.existsSync(path.join(root,file))));
  for(const file of files){const source=ts.createSourceFile(file,fs.readFileSync(path.join(root,file),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);function walk(node){if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='t'&&ts.isStringLiteral(node.arguments[0])){const key=node.arguments[0].text;assert.ok(Object.hasOwn(messages.UI_TRANSLATIONS.fr,key)||Object.hasOwn(privacyTranslations.en,key),`${file}: ${key}`);}ts.forEachChild(node,walk);}walk(source);}
 });

@@ -1,0 +1,41 @@
+/* States of the preview when there is no picture to show (stage-state.tsx).
+   The layer sits over the media and under the creation progress (.stage-loading).
+   It measures the stage, which goes from a thumbnail to the whole width, and
+   its body adapts. Only its buttons take the touch: around them the stage
+   still receives the framing gestures. */
+.stage-state{position:absolute;inset:0;z-index:3;container-type:size;pointer-events:none}
+.stage-state-body{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px;text-align:center;color:var(--ink);font-size:14px;line-height:1.35}
+.stage-state-body button{pointer-events:auto}
+.stage-state-loading>.stage-state-body,.stage-state-failed>.stage-state-body{background:color-mix(in srgb,var(--surface) 90%,transparent)}
+/* A media that opens at once shows no spinner: the layer appears only if the wait lasts. */
+.stage-state-loading{color:var(--muted);animation:stage-state-in .2s ease .35s both}
+.stage-state-loading>.stage-state-body{color:var(--muted)}
+.stage-state-failed svg{color:var(--danger)}
+.stage-state-failed p{max-width:28ch;font-weight:600;overflow-wrap:anywhere}
+.stage-state-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.stage-state-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 12px;border:1.5px solid var(--control-border);border-radius:12px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:650;touch-action:manipulation}
+.stage-state-action svg{color:inherit}
+.stage-state-primary{border-color:var(--pop-ink);background:var(--pop-coral);color:var(--pop-ink)}
+.stage-state-play{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:44px;min-height:44px;padding:6px;border-radius:16px;color:#fff;font-size:14px;font-weight:700;text-shadow:0 1px 3px #000c;touch-action:manipulation}
+.stage-state-play>span{display:grid;place-items:center;width:64px;height:64px;padding-left:4px;border:2px solid #fff;border-radius:50%;background:#000a;color:#fff;box-shadow:0 2px 10px #0006}
+.stage-state-play:active>span{transform:scale(.94)}
+@keyframes stage-state-in{from{opacity:0}to{opacity:1}}
+/* The stage as a thumbnail, beside the other tools: one line and the main action. */
+@container (max-width:219px){
+ .stage-state-body{gap:6px;padding:6px;font-size:12px;line-height:1.25}
+ .stage-state-failed .stage-state-body>svg{display:none}
+ .stage-state-actions{gap:4px}
+ .stage-state-action{min-height:40px;padding:4px 8px;font-size:12px}
+ .stage-state-action:not(.stage-state-primary){display:none}
+ .stage-state-loading span{display:none}
+ .stage-state-play{gap:3px;font-size:11px}
+ .stage-state-play>span{width:44px;height:44px}
+}
+@container (max-width:119px){
+ .stage-state-failed p{font-size:11px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+ .stage-state-actions{display:none}
+ .stage-state-play{font-size:0}
+}
+@media(prefers-reduced-motion:reduce){.stage-state-loading{animation-duration:.01s}}
+[data-reduced-motion=true] .stage-state-loading{animation-duration:.01s}
+@media(forced-colors:active){.stage-state-loading>.stage-state-body,.stage-state-failed>.stage-state-body{background:Canvas;color:CanvasText}.stage-state-action{background:ButtonFace;color:ButtonText;border-color:ButtonText}.stage-state-play>span{background:ButtonFace;color:ButtonText;border-color:ButtonText}}

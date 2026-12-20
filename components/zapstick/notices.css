@@ -1,0 +1,14 @@
+/* Notices of the app shell (zapstick-app.tsx): the failure tone of the single
+   message shown over the page, the storage indicator carried by the settings
+   button, and its explanation in the settings. None of them takes room in the
+   flow of an editing screen. */
+.app-toast.app-notice-error{border-color:var(--danger-line);background:var(--danger-bg);color:var(--danger)}
+.app-toast.app-notice-error>button{color:var(--danger)}
+.app-toast>.app-notice-action{padding:0 8px;font-size:13px;font-weight:700;text-decoration:underline;white-space:nowrap}
+.round-button.has-storage-issue{position:relative;border-color:var(--danger-line);color:var(--danger)}
+.storage-badge{position:absolute;top:-2px;right:-4px;display:grid;place-items:center;width:17px;height:17px;border:2px solid var(--paper);border-radius:50%;background:var(--danger);color:var(--danger-bg);font-size:11px;font-weight:800;line-height:1;pointer-events:none}
+.storage-help{display:grid;gap:10px;margin:10px 0 0;padding:12px;border:1.5px solid var(--danger-line);border-radius:14px;background:var(--danger-bg);color:var(--danger);font-size:13px;line-height:1.5}
+.storage-help-actions{display:flex;flex-wrap:wrap;gap:8px}
+.storage-help-actions>button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0 12px;border:1.5px solid var(--danger-line);border-radius:12px;color:var(--danger);font-size:13px;font-weight:650}
+.storage-help-actions>.storage-help-main{flex:1 1 auto;border-color:var(--danger);background:var(--danger);color:var(--danger-bg)}
+@media(forced-colors:active){.storage-badge{background:Highlight;color:HighlightText;border-color:Canvas}}

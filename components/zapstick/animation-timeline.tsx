@@ -6,6 +6,7 @@ import { DEFAULT_ANIMATION_SECONDS, formatTimelineTime, moveTrimHandle, normaliz
 import type { AnimationPreview } from '@/lib/stickers/animation-preview';
 import type { Playhead } from '@/lib/stickers/playhead';
 import { usePlayheadTime } from './use-playhead';
+import { capturePointer } from './pointer-capture';
 import './animation-timeline.css';
 
 type Props = {
@@ -68,7 +69,7 @@ export function AnimationTimeline({ compact=false, duration, selection, limit = 
   pending.current=null;lastPreview.current=-Infinity;
   drag.current = { edge, pointer: event.pointerId, x:event.clientX, time:edge==='start'?trim.start:end,width,selection:trim };
   callbacks.current.onInteractionChange?.(true);
-  event.currentTarget.setPointerCapture(event.pointerId);
+  capturePointer(event.currentTarget, event.pointerId);
  }
  function pointerMove(event:PointerEvent<HTMLButtonElement>){
   const current=drag.current;if(!current||current.pointer!==event.pointerId)return;
@@ -122,10 +123,10 @@ function TimelineScrubber({ playhead, live, duration, disabled, onPointerDown, o
 const PLAYHEAD_INTERVAL = 40;
 
 /** Drawn at its natural size; the stage variables place it like any other media (see `.stage-media`). */
-export function GifAnimationCanvas({ preview, playing, active, start, length, seek, clock, onTimeUpdate, onError, label }: { clock?:()=>number|null; preview: AnimationPreview; playing: boolean; active: boolean; start: number; length: number; seek: { time: number; revision: number }; onTimeUpdate: (time: number) => void; onError: (error: unknown) => void; label: string }) {
+export function GifAnimationCanvas({ preview, playing, active, start, length, seek, clock, onTimeUpdate, onError, onReady, label }: { clock?:()=>number|null; preview: AnimationPreview; playing: boolean; active: boolean; start: number; length: number; seek: { time: number; revision: number }; onTimeUpdate: (time: number) => void; onError: (error: unknown) => void; /** A picture is on the canvas: until then it is empty and has no size. */ onReady?: () => void; label: string }) {
  const canvas = useRef<HTMLCanvasElement>(null), lastTime = useRef(seek.time);
- const callbacks = useRef({ onTimeUpdate, onError });
- callbacks.current = { onTimeUpdate, onError };
+ const callbacks = useRef({ onTimeUpdate, onError, onReady });
+ callbacks.current = { onTimeUpdate, onError, onReady };
  useEffect(() => { lastTime.current = seek.time; }, [seek]);
  useEffect(() => {
   let cancelled = false, handle = 0, shown = NaN, told = -Infinity;
@@ -137,7 +138,7 @@ export function GifAnimationCanvas({ preview, playing, active, start, length, se
    const time = external ?? (live && length > 0 ? start + ((initial - start + (performance.now() - began) / 1000) % length) : seek.time);
    const index = preview.frameAt?.(time) ?? NaN;
    if (index !== shown) {
-    try { await preview.drawAt(canvas.current, time); if (cancelled) return; shown = index; }
+    try { await preview.drawAt(canvas.current, time); if (cancelled) return; if (Number.isNaN(shown)) callbacks.current.onReady?.(); shown = index; }
     catch (error) {
      if (cancelled) return;
      // A superseded request is simply retried on the next frame; a real failure stops playback instead of repeating itself.

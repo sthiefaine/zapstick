@@ -37,7 +37,10 @@ import {FramingControls,FrameGuides} from './framing-controls';
 import type {Frame} from '@/lib/stickers/framing';
 import './studio-controls.css';
 import './studio-workspace.css';
+import './studio-hints.css';
 import {ownMessage} from '@/lib/stickers/errors';
+import {StageState} from './stage-state';
+import {playRejection,revealFirstFrame} from './first-frame';
 const EMPTY_SOUND_LAYERS:readonly AudioLayer[]=[];
 const message = (e: unknown) => ownMessage(e, 'Impossible de charger ce média.');
 const accepted = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime';
@@ -48,7 +51,8 @@ type Props = {
     stickers: Sticker[];
     onDraft: (s: Sticker | null) => void;
     onSave: (s: Sticker) => void;
-    onError: (s: string) => void;
+    /** The app's single notice: a confirmation, or a failure when `tone` says so. */
+    onNotice: (s: string, tone?: 'error') => void;
     onCollection: () => void;
     onHelp: () => void;
     onWorking: (value: boolean) => void;
@@ -56,15 +60,16 @@ type Props = {
 };
 type BackgroundOriginal={blob:Blob;mime:string;kind:Sticker['kind'];isSticker:boolean;start:number;duration:number;animated:boolean;audioOrigin:number};
 type Tool = 'crop' | 'text' | 'emoji' | 'background' | 'animation' | 'sound' | 'organize' | null;
-export function Studio({ draft, active, packs, stickers, onDraft, onSave, onError, onCollection, onHelp, onWorking, onEnsureSaved }: Props) {
+export function Studio({ draft, active, packs, stickers, onDraft, onSave, onNotice, onCollection, onHelp, onWorking, onEnsureSaved }: Props) {
     const { t,reduceMotion } = usePreferences(),confirm=useConfirmAction();
     const [link, setLink] = useState(''), [remote, setRemote] = useState<RemoteMedia[]>([]), [remoteSource, setRemoteSource] = useState('');
     const [o, setOptions] = useState<EditOptions>({ ...defaults }), [tool, setTool] = useState<Tool>(null), [name, setName] = useState(''), [packId, setPackId] = useState('');
-    const [loading, setLoading] = useState(''), [error, setError] = useState(''), [progress, setProgress] = useState(-1), [duration, setDuration] = useState(0), [playing, setPlaying] = useState(!reduceMotion), [result, setResult] = useState<Sticker | null>(null), [dragging, setDragging] = useState(false), [staticFrame, setStaticFrame] = useState('');
+    const [loading, setLoading] = useState(''), [error, setErrorState] = useState(''), [progress, setProgress] = useState(-1), [duration, setDuration] = useState(0), [playing, setPlaying] = useState(!reduceMotion), [result, setResult] = useState<Sticker | null>(null), [dragging, setDragging] = useState(false), [staticFrame, setStaticFrame] = useState('');
     const [animationPreview, setAnimationPreview] = useState<AnimationPreview | null>(null), [timelineLoading, setTimelineLoading] = useState(false), [playhead] = useState(() => createPlayhead()), [seekRequest, setSeekRequest] = useState({ time: 0, revision: 0 });
     const [overlaySelection,setOverlaySelection]=useState<OverlaySelection>(null),[backgroundBusy,setBackgroundBusy]=useState(false),[gifBusy,setGifBusy]=useState(false),[soundExportBusy,setSoundExportBusy]=useState(false),[backgroundOriginal,setBackgroundOriginal]=useState<BackgroundOriginal|null>(null);
     const [clipboardWaiting,setClipboardWaiting]=useState(false),[clipboardSession]=useState(createClipboardReadSession);
     const [audioOrigin,setAudioOrigin]=useState(0),[previewExpanded,setPreviewExpanded]=useState(false),[keyboardOpen,setKeyboardOpen]=useState(false);
+    const [media,setMedia]=useState<{key:string;stage:'ready'|'tap'|'failed';reason?:string}|null>(null),[mediaAttempt,setMediaAttempt]=useState(0),[playRefused,setPlayRefused]=useState(''),[timelineIssue,setTimelineIssue]=useState(''),[timelineAttempt,setTimelineAttempt]=useState(0);
     const inspector=useRef<HTMLDivElement>(null);
     const clipboardAbort=useRef<AbortController|null>(null);
     const file = useRef<HTMLInputElement>(null), video = useRef<HTMLVideoElement>(null), alive = useRef(true), generation = useRef(0), importOperation=useRef(false);
@@ -72,6 +77,16 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     const src = useMediaUrl(draft?.blob, draft?.src);
     const pendingVideoSeek=useRef<number|null>(null),seekLead=useRef(0),[timelineEditing,setTimelineEditing]=useState(false);
     useEffect(()=>{pendingVideoSeek.current=null;},[src]);
+    // The media on the stage, by identity: nothing is known about a new source (or a new attempt) until its element says so.
+    const mediaKey=draft&&src?`${src}#${mediaAttempt}`:'',mediaStage=media?.key===mediaKey?media.stage:'loading',editing=!!draft&&!result;
+    const mediaShown=()=>setMedia(current=>current?.key===mediaKey&&current.stage==='ready'?current:{key:mediaKey,stage:'ready'});
+    // 2: HAVE_CURRENT_DATA. An event alone proves nothing on a phone: a seek can complete with no frame decoded.
+    const frameShown=(v:HTMLVideoElement)=>{if(v.readyState>=2)mediaShown();};
+    function mediaFailed(reason:string){setMedia({key:mediaKey,stage:'failed',reason});setPlaying(false);onNotice('');}
+    // The editor has a fixed height and no room for a banner: there a failure goes to the app's single notice.
+    // Before and after it, the page scrolls and the message stays beside the form it concerns.
+    // A media that cannot be shown already says so in the preview: what fails behind it (its sound, its thumbnails) adds nothing.
+    function setError(text:string){if(!text||!editing)setErrorState(text);else if(mediaStage!=='failed')onNotice(text,'error');}
     const canAnimate = !!draft && (draft.mime === 'image/gif' || draft.mime.startsWith('video/') || draft.mime==='image/webp'&&draft.kind==='animated');
     const isStillSource=!canAnimate||animationPreview?.still===true||animationPreview?.frameCount===1;
     const soundStart=isStillSource?0:audioOrigin+o.start,previewStart=isStillSource?0:o.start;
@@ -95,7 +110,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     useEffect(() => { cancelClipboard();generation.current++;setOptions({ ...defaults,duration:draft?.sound?.duration??defaults.duration,limit:limitFor(draft?.sound?.duration), animated: draft?.kind === 'animated' }); setName(draft?.name ?? ''); setPackId(''); setTool(draft?'crop':null);setPreviewExpanded(false); setResult(null); setError(''); setDuration(0); setPlaying(!reduceMotion&&!draft?.sound); setOverlaySelection(null); setBackgroundOriginal(null);setAudioOrigin(0); playhead.set(0); setSeekRequest({ time: 0, revision: 0 }); }, [draft?.id]);
     useEffect(() => {
         const controller = new AbortController(); let preview: AnimationPreview | undefined;
-        setAnimationPreview(null); setTimelineLoading(false);
+        setAnimationPreview(null); setTimelineLoading(false); setTimelineIssue('');
         if (!canAnimate || !draft?.blob) return;
         setTimelineLoading(true);
         import('@/lib/stickers/animation-preview').then(({ createAnimationPreview }) => createAnimationPreview(draft.blob!, controller.signal)).then(value => {
@@ -108,16 +123,22 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
                 const saved=draft.mime==='image/webp'&&value.duration<=MAX_ANIMATION_SECONDS+.1?limitFor(value.duration):DEFAULT_ANIMATION_SECONDS,long=saved>DEFAULT_ANIMATION_SECONDS;
                 setOptions(current => current.animated ? ({ ...current, ...(long?{limit:saved}:{}), ...normalizeTrim(value.duration, current.start, long?value.duration:current.duration, long?saved:animationLimit(current.limit)) }) : ({...current,start:Math.min(Math.max(0,current.start),Math.max(0,value.duration-.001))}));
             }
-        }).catch(reason => { if (!controller.signal.aborted) setError(message(reason)); }).finally(() => { if (!controller.signal.aborted) setTimelineLoading(false); });
+        // Without its frames the timeline only loses its thumbnails: said in the Animation tool, with a way to try again, not in an alert.
+        }).catch(reason => { if (!controller.signal.aborted) setTimelineIssue(message(reason)); }).finally(() => { if (!controller.signal.aborted) setTimelineLoading(false); });
         return () => { controller.abort(); preview?.dispose(); };
-    }, [draft?.id, draft?.blob, canAnimate]);
+    }, [draft?.id, draft?.blob, canAnimate, timelineAttempt]);
     useEffect(()=>{if(reduceMotion)setPlaying(false);},[reduceMotion]);
     useEffect(()=>{
         if(!active||!draft||result)return;
-        const viewport=window.visualViewport;
-        const resize=()=>{const height=viewport?.height??window.innerHeight;document.documentElement.style.setProperty('--studio-viewport-height',`${height}px`);setKeyboardOpen(height<560||height<window.innerHeight*.75);};
-        resize();viewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);
-        return()=>{viewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);document.documentElement.style.removeProperty('--studio-viewport-height');};
+        const viewport=window.visualViewport;let fitted=0;
+        // An iPhone pans the page to bring a focused field above the keyboard, before the editor has shrunk to the room that is left.
+        // Once the editor fits, that offset only hides its top: the page is put back and the field is shown by scrolling its own panel.
+        // A page the person has zoomed is theirs to pan.
+        const settle=()=>{if(!viewport||viewport.scale>1.01||(viewport.offsetTop<1&&window.scrollY<1))return;window.scrollTo({top:0,left:0,behavior:'instant'});const field=document.activeElement;if(field instanceof HTMLElement&&inspector.current?.contains(field))field.scrollIntoView({block:'nearest'});};
+        const resize=()=>{const height=viewport?.height??window.innerHeight;fitted=height;document.documentElement.style.setProperty('--studio-viewport-height',`${height}px`);setKeyboardOpen(height<560||height<window.innerHeight*.75);settle();};
+        const panned=()=>{if(viewport&&Math.abs(viewport.height-fitted)<1)settle();};
+        resize();viewport?.addEventListener('resize',resize);viewport?.addEventListener('scroll',panned);window.addEventListener('resize',resize);
+        return()=>{viewport?.removeEventListener('resize',resize);viewport?.removeEventListener('scroll',panned);window.removeEventListener('resize',resize);document.documentElement.style.removeProperty('--studio-viewport-height');};
     },[active,!!draft,!!result]);
     useEffect(()=>{
         if(!soundLayers.length||!playing||!isAnimated||!active||result)return;
@@ -142,13 +163,22 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     },[soundLayers,playing,isAnimated,active,result,soundTransport.clock,previewStart,outputDuration,playhead]);
     useEffect(() => { const v = video.current; if (!v)
         return; if (active && playing && isAnimated && !result)
-        v.play().catch(() => { });
-    else
-        v.pause(); }, [active, playing, isAnimated, result, src]);
+        // Refused without a gesture (Low Power Mode on an iPhone): the preview stops pretending to play and offers the tap.
+        v.play().catch(reason => { const why = playRejection(reason); if (video.current !== v || why === 'interrupted') return; setPlaying(false); if (why === 'refused') setPlayRefused(mediaKey); revealFirstFrame(v, o.start); });
+    else {
+        v.pause(); revealFirstFrame(v, o.start); } }, [active, playing, isAnimated, result, mediaKey, o.start]);
+    useEffect(() => {
+        if (!editing || mediaStage !== 'loading') return;
+        const key = mediaKey;
+        // A paused video that has its metadata and still no picture is waiting for playback: a tap starts it, a spinner would turn for ever.
+        const waiting = () => { const v = video.current; return !!v && v.paused && v.readyState === 1; };
+        const tap = setInterval(() => { if (waiting()) setMedia(current => current?.key === key ? current : { key, stage: 'tap' }); }, 1800);
+        const stalled = setTimeout(() => setMedia(current => current?.key === key ? current : waiting() ? { key, stage: 'tap' } : { key, stage: 'failed', reason: 'Ce média met trop de temps à s’afficher.' }), 10000);
+        return () => { clearInterval(tap); clearTimeout(stalled); };
+    }, [editing, mediaStage, mediaKey]);
     useEffect(() => { let cancelled = false; setStaticFrame(''); if (canAnimate && draft?.mime.startsWith('image/') && !animationPreview && (!o.animated||!playing) && src) {
         loadImage(src).then(image => { if (cancelled)
-            return; const canvas = document.createElement('canvas'), ratio = Math.min(512 / image.naturalWidth, 512 / image.naturalHeight, 1); canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio)); canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio)); canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height); setStaticFrame(canvas.toDataURL('image/png')); }).catch(e => { if (!cancelled)
-            setError(message(e)); });
+            return; const canvas = document.createElement('canvas'), ratio = Math.min(512 / image.naturalWidth, 512 / image.naturalHeight, 1); canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio)); canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio)); canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height); setStaticFrame(canvas.toDataURL('image/png')); }).catch(() => { /* The stage keeps the source itself, and says so if that cannot be read either. */ });
     } return () => { cancelled = true; }; }, [draft?.mime, src, o.animated,playing,animationPreview,canAnimate]);
     function flushPreviewSeek(){
         const target=video.current,time=pendingVideoSeek.current;
@@ -176,7 +206,9 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
             const time = soundTransport.clock() ?? video.current?.currentTime ?? playhead.get();
             setSeekRequest(current => ({ time, revision: current.revision + 1 })); setPlaying(false);
         } else {
-            if(soundLayers.length&&!await soundTransport.unlock())return;
+            // Started inside the tap itself: after the wait below, Safari no longer counts it as the person's gesture.
+            const tapped=video.current;if(tapped)tapped.play().catch(()=>{});
+            if(soundLayers.length&&!await soundTransport.unlock()){tapped?.pause();return;}
             const now = playhead.get(), time = now >= previewStart && now < previewStart + outputDuration ? now : previewStart;
             if (video.current) video.current.currentTime = time;
             setSeekRequest(current => ({ time, revision: current.revision + 1 })); setPlaying(true);
@@ -273,7 +305,7 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     async function save() {
         if (!draft?.blob || progress >= 0 || !sound.excerptsReady || sound.pending || timelineEditing)
             return;
-        setError('');
+        setError('');onNotice('');
         setPlaying(false);soundTransport.stop();
         setProgress(0);
         onWorking(true);
@@ -309,10 +341,18 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
             onWorking(false);
         }
     }
-    function reset() { cancelClipboard();sound.cancel();soundTransport.stop();generation.current++; onDraft(null); setResult(null); setLoading(''); setRemote([]); setLink(''); setError('');setDragging(false);window.scrollTo({top:0,behavior:'instant'});requestAnimationFrame(()=>{if(alive.current)document.getElementById('studio-import-media')?.focus({preventScroll:true});}); }
-    const disabled = !!loading || timelineLoading || progress >= 0 || backgroundBusy || gifBusy || soundExportBusy || sound.pending || sound.microphone!=='idle';
+    function reset() { cancelClipboard();sound.cancel();soundTransport.stop();generation.current++;onNotice(''); onDraft(null); setResult(null); setLoading(''); setRemote([]); setLink(''); setError('');setDragging(false);window.scrollTo({top:0,behavior:'instant'});requestAnimationFrame(()=>{if(alive.current)document.getElementById('studio-import-media')?.focus({preventScroll:true});}); }
+    // A media that cannot be shown cannot be edited either: the preview says what to do instead.
+    const mediaBroken = editing && mediaStage === 'failed';
+    // A video already gave its duration on the stage: its timeline only waits for thumbnails, and nothing else has to wait with it.
+    const timelinePending = timelineLoading && !(!!draft?.mime.startsWith('video/') && duration > 0);
+    const disabled = !!loading || timelinePending || progress >= 0 || backgroundBusy || gifBusy || soundExportBusy || sound.pending || sound.microphone!=='idle' || mediaBroken;
+    const preparing = editing && !mediaBroken && progress < 0 && !backgroundBusy && (timelinePending || (sound.pending && sound.microphone==='idle'));
+    const stageState = !editing ? null : mediaStage === 'failed' ? 'failed' as const : mediaStage === 'loading' ? 'loading' as const : mediaStage === 'tap' || (playRefused === mediaKey && !playing && isAnimated) ? 'tap' as const : null;
+    // In Image fixe nothing plays: the tap only fetches the picture the browser withheld.
+    function tapToPlay(){if(isAnimated){void togglePlayback();return;}const v=video.current;if(v)v.play().then(()=>v.pause()).catch(()=>{});}
     // Framing is a mode of the preview: while "Cadrer" is open the stage is large and follows the fingers.
-    const framingMode = !!draft && !result && tool === 'crop', framingReady = framingMode && active && progress < 0 && !backgroundBusy;
+    const framingMode = !!draft && !result && tool === 'crop', framingReady = framingMode && active && progress < 0 && !backgroundBusy && mediaStage === 'ready';
     const frame = useMemo<Frame>(() => ({ zoom: o.zoom, rotation: o.rotation, offsetX: o.offsetX ?? 0, offsetY: o.offsetY ?? 0 }), [o.zoom, o.rotation, o.offsetX, o.offsetY]);
     const applyFrame = useCallback((next: Frame) => setOptions(p => p.zoom === next.zoom && p.rotation === next.rotation && (p.offsetX ?? 0) === next.offsetX && (p.offsetY ?? 0) === next.offsetY ? p : { ...p, ...next }), []);
     const framing = useFraming({ stage, surface: stageArea, frame, enabled: framingReady, resetKey: draft?.id, haptics: !reduceMotion, onChange: applyFrame });
@@ -346,27 +386,27 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
   <input ref={file} hidden type="file" accept={accepted} onChange={e => { chooseFile(e.target.files?.[0]); e.target.value = ''; }}/>
   {!draft ? <form className="link-entry" aria-busy={!!loading} onSubmit={e => { e.preventDefault(); importLink(); }}><label className="sr-only" htmlFor="source-link">{t("Lien X ou lien direct vers un média")}</label><input id="source-link" type="url" placeholder={t("Lien X ou média direct")} value={link} onChange={e => setLink(e.target.value)} required disabled={!!loading}/><button className="clipboard-import" type="button" disabled={disabled} onClick={pasteAndImport} aria-label={t('Coller et importer')}><ClipboardPaste size={18} aria-hidden="true"/><span>{t('Coller et importer')}</span></button><button className="round-button dark" type="submit" disabled={!!loading || !link.trim()} aria-label={t("Récupérer le média")}>{loading ? <LoaderCircle size={18} className="spin"/> : <ArrowRight size={20}/>}</button></form> : null}
   {clipboardWaiting ? <div className="clipboard-permission"><p role="status">{t('En attente de ton autorisation…')}</p><button className="clipboard-cancel" type="button" onClick={cancelClipboard} aria-label={t('Annuler le collage')}>{t('Annuler')}</button></div> : null}
-  {remote.length > 1 && !draft ? <div className="remote-choice" aria-label={t("Médias disponibles")}>{remote.map((m, i) => <button key={m.url} disabled={!!loading} onClick={() => selectRemote(m)} aria-label={t('Utiliser le média {count}', { count: i + 1 })}>{m.mime.startsWith('video/') ? <video src={m.url} crossOrigin="anonymous" muted playsInline preload="metadata"/> : <img src={m.url} crossOrigin="anonymous" referrerPolicy="no-referrer" alt={t('Média {count}', { count: i + 1 })}/>}<span>{i + 1}<ArrowRight size={14}/></span></button>)}</div> : null}
+  {remote.length > 1 && !draft ? <div className="remote-choice" aria-label={t("Médias disponibles")}>{remote.map((m, i) => <button key={m.url} disabled={!!loading} onClick={() => selectRemote(m)} aria-label={t('Utiliser le média {count}', { count: i + 1 })}>{m.mime.startsWith('video/') ? <video src={m.url} crossOrigin="anonymous" muted playsInline preload="metadata" onLoadedMetadata={e => revealFirstFrame(e.currentTarget)}/> : <img src={m.url} crossOrigin="anonymous" referrerPolicy="no-referrer" alt={t('Média {count}', { count: i + 1 })}/>}<span>{i + 1}<ArrowRight size={14}/></span></button>)}</div> : null}
   <div className="stage-area" ref={stageArea} {...(framingMode ? framing.surfaceProps : {})}>
   <div className={`stage-shell ${!draft ? 'stage-empty' : ''} ${dragging ? 'stage-dragging' : ''} ${result ? 'stage-success' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (!disabled)
         chooseFile(e.dataTransfer.files[0]); }}>
    <div ref={stage} className={`stage ${draft ? 'checker' : ''} ${framingMode ? 'stage-interactive' : ''}`} style={{ backgroundColor: result ? 'transparent' : o.background === 'transparent' ? undefined : o.background, backgroundImage: !result && o.background !== 'transparent' ? 'none' : undefined }} tabIndex={framingMode?0:undefined} role={framingMode?'application':draft&&!result?'group':undefined} aria-label={framingMode?t('Cadrage'):draft&&!result?t('Aperçu du sticker'):undefined} aria-describedby={framingMode?'sticker-keyboard-help':undefined} onKeyDown={framingMode?framing.keyDown:undefined}>
-    {result ? <StickerPreview sticker={result} active={active} className="finished-sticker"/> : draft && src ? <>
-     {draft.mime.startsWith('video/') ? <video ref={video} className="stage-media" src={src} aria-label={draft.name} muted playsInline autoPlay={active && playing && isAnimated} preload="auto" onLoadedMetadata={e => { const d = e.currentTarget.duration; if (!Number.isFinite(d) || d <= 0) {
-            setError(t("Cette vidéo ne peut pas être lue."));
+    {result ? <StickerPreview sticker={result} active={active} className="finished-sticker"/> : draft ? <>{src ? <>
+     {draft.mime.startsWith('video/') ? <video key={mediaKey} ref={video} className="stage-media" src={src} aria-label={draft.name} muted playsInline disablePictureInPicture disableRemotePlayback autoPlay={active && playing && isAnimated} preload="auto" onLoadedData={e => frameShown(e.currentTarget)} onPlaying={e => { frameShown(e.currentTarget); setPlayRefused(''); }} onLoadedMetadata={e => { const d = e.currentTarget.duration; if (!Number.isFinite(d) || d <= 0) {
+            mediaFailed("Cette vidéo ne peut pas être lue.");
             return;
-        } setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration, animationLimit(p.limit)) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && soundTransport.clock()===null && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
-            e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)playhead.set(e.currentTarget.currentTime); }} onSeeked={flushPreviewSeek} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => setError(t("Vidéo illisible dans ce navigateur."))}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={playhead.set} onError={reason => setError(message(reason))} label={draft.name}/> : <img className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} onError={() => setError(t("Cette image ne peut pas être lue."))}/>}
+        } revealFirstFrame(e.currentTarget, o.start); setDuration(d); setOptions(p => p.animated ? ({ ...p, ...normalizeTrim(d, p.start, p.duration, animationLimit(p.limit)) }) : ({...p,start:Math.min(Math.max(0,p.start),Math.max(0,d-.001))})); }} onTimeUpdate={e => { if (playing && isAnimated && soundTransport.clock()===null && e.currentTarget.currentTime >= Math.min(duration, o.start + o.duration) && duration > 0)
+            e.currentTarget.currentTime = o.start; if(playing&&soundTransport.clock()===null)playhead.set(e.currentTarget.currentTime); }} onSeeked={e => { frameShown(e.currentTarget); flushPreviewSeek(); }} onEnded={e => { if (playing && isAnimated) { e.currentTarget.currentTime = o.start; e.currentTarget.play().catch(() => {}); } }} onError={() => mediaFailed("Vidéo illisible dans ce navigateur.")}/> : !draft.mime.startsWith('video/') && animationPreview?.drawAt ? <GifAnimationCanvas clock={soundTransport.clock} preview={animationPreview} playing={playing && isAnimated} active={active && !result} start={o.start} length={o.duration} seek={seekRequest} onTimeUpdate={playhead.set} onReady={mediaShown} onError={reason => { if (mediaStage === 'ready') setError(message(reason)); else mediaFailed(message(reason)); }} label={draft.name}/> : <img key={mediaKey} className="stage-media" src={staticFrame || src} alt={draft.name} draggable={false} onLoad={mediaShown} onError={() => mediaFailed("Cette image ne peut pas être lue.")}/>}
      <div className="studio-overlays"><OverlayStage {...overlayControls} interactive={!framingMode} onSelect={id=>{setOverlaySelection(id);if(id)setTool(id==='text'?'text':'emoji');}}/></div>
-     {framingMode ? <FrameGuides frame={frame} guides={framing.guides} active={framing.active} hint={!framing.touched}/> : null}
-    </> : <><MediaImportCard onChoose={() => file.current?.click()} disabled={disabled} dragActive={dragging}/><HomeMemes disabled={disabled||!active}/></>}
+     {framingMode && !stageState ? <FrameGuides frame={frame} guides={framing.guides} active={framing.active} hint={!framing.touched}/> : null}
+    </> : null}{stageState ? <StageState kind={stageState} reason={media?.key === mediaKey ? media.reason : undefined} onPlay={tapToPlay} onRetry={() => setMediaAttempt(value => value + 1)} onReset={reset} resetDisabled={progress>=0||backgroundBusy||gifBusy||soundExportBusy}/> : null}</> : <><MediaImportCard onChoose={() => file.current?.click()} disabled={disabled} dragActive={dragging}/><HomeMemes disabled={disabled||!active}/></>}
     {(loading && !clipboardWaiting) || progress >= 0 ? <div className="stage-loading" role="status"><LoaderCircle className="spin" size={27}/><strong>{progress >= 0 ? t("Création du sticker…") : t(loading)}</strong>{progress >= 0 ? <><div className="progress-track"><span style={{ width: `${Math.max(4, progress)}%` }}/></div><small>{progress} %</small></> : null}</div> : null}
    </div>
-   {draft && !result ? <><span className="stage-format">{isAnimated ? <><Play size={9} fill="currentColor"/>{t("ANIMÉ")}</> : t("FIXE")}</span>{isAnimated ? <button className="stage-play" aria-label={playing ? t("Mettre en pause") : t("Lire l’animation")} onClick={togglePlayback}>{playing ? <Pause size={15}/> : <Play size={15}/>}</button> : null}</> : null}
+   {draft && !result ? <>{stageState === 'failed' ? null : <span className="stage-format">{isAnimated ? <><Play size={9} fill="currentColor"/>{t("ANIMÉ")}</> : t("FIXE")}</span>}{isAnimated && !stageState ? <button className="stage-play" aria-label={playing ? t("Mettre en pause") : t("Lire l’animation")} onClick={togglePlayback}>{playing ? <Pause size={15}/> : <Play size={15}/>}</button> : null}</> : null}
    {draft&&!result&&!framingMode?<button type="button" className="preview-resize" aria-label={previewExpanded?t('Réduire l’aperçu'):t('Agrandir l’aperçu')} aria-pressed={previewExpanded} onClick={()=>setPreviewExpanded(value=>!value)}>{previewExpanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}<span className="sr-only">{previewExpanded?t('Réduire'):t('Agrandir')}</span></button>:null}
   </div>
   </div>
-  {error ? <div className="inline-error" role="alert">{t(error)}<button aria-label={t("Fermer le message")} onClick={() => setError('')}><X size={16}/></button></div> : null}
+  {error && !editing ? <div className="inline-error" role="alert">{t(error)}<button aria-label={t("Fermer le message")} onClick={() => setError('')}><X size={16}/></button></div> : null}
   </div>
   {!draft&&!result?<><a className="home-bot-link" href="https://wa.me/33743587600?text=Aide" target="_blank" rel="noopener noreferrer"><MessageCircle size={18} aria-hidden="true"/>{t('Ouvrir le bot WhatsApp')}</a><IntroVideo active={active&&!disabled}/></>:null}
   {result ? <div className="completed-actions">
@@ -382,16 +422,16 @@ export function Studio({ draft, active, packs, stickers, onDraft, onSave, onErro
     {tool === 'crop' ? <FramingControls frame={frame} update={framing.update} announced={framing.announced} disabled={!framingReady}/> : null}
     {tool==='text'||tool==='emoji'?<TextStyleControls {...overlayControls} mode={tool==='emoji'?'emoji':'text'} onChangeText={value=>update('text',value)}/>:null}
     {tool === 'background' ? <>{draft.blob?<><BackgroundRemovalControl blob={draft.blob} animated={!isStillSource&&isAnimated} prepareSource={!isStillSource?prepareBackgroundSource:undefined} disabled={progress>=0||timelineLoading} onResult={removedBackground} onBusyChange={backgroundWorking}/>{backgroundOriginal?<button className="button light background-restore" disabled={backgroundBusy} onClick={restoreBackground}>{t('Rétablir le fond')}</button>:null}</>:null}<div className="swatches">{['transparent', '#ffffff', '#bfe8b0', '#e7f0df', '#f6c1a3', '#25252b'].map(color => <button key={color} className={`${color === 'transparent' ? 'checker' : ''} ${o.background === color ? 'chosen' : ''}`} style={{ backgroundColor: color === 'transparent' ? undefined : color, color: color === '#25252b' ? '#fff' : '#222' }} aria-label={color === 'transparent' ? t("Fond transparent") : t('Fond {color}', { color })} aria-pressed={o.background === color} onClick={() => update('background', color)}>{o.background === color ? <Check size={18}/> : null}</button>)}</div><ColorWheel value={o.background} onChange={color=>update('background',color)} disabled={backgroundBusy||progress>=0}/></> : null}
-    {tool === 'animation' ? <><div className="segmented"><button className={o.animated ? 'selected' : ''} aria-pressed={o.animated} onClick={() => { setOptions(current => ({ ...current, animated: true, ...(!isStillSource&&duration ? normalizeTrim(duration, current.start, current.duration, animationLimit(current.limit)) : {}) })); setPackId(''); }}>{t("Animé")}</button><button className={!o.animated ? 'selected' : ''} aria-pressed={!o.animated} onClick={() => { const time = isStillSource ? 0 : playhead.get(); setOptions(current => ({ ...current, animated: false, start: time })); setPackId(''); seekPreview(time); }}>{t("Image fixe")}</button></div>{o.animated&&(isStillSource||duration>DEFAULT_ANIMATION_SECONDS) ? <div className="animation-limit"><div className="animation-limit-row" role="group" aria-label={t('Durée maximale')}><span>{t('Durée maximale')}</span><div className="segmented">{(isStillSource?ANIMATION_LIMITS:limitsFor(duration)).map(seconds => <button key={seconds} type="button" className={limit === seconds ? 'selected' : ''} aria-pressed={limit === seconds} disabled={progress >= 0} onClick={() => chooseLimit(seconds)}>{t('{seconds} s', { seconds })}</button>)}</div></div>{limit>DEFAULT_ANIMATION_SECONDS ? <p className="animation-limit-hint">{t('Plus long, donc un peu moins fluide ou net pour rester sous 500 Ko.')}</p> : null}</div> : null}{o.animated&&!isStillSource ? <AnimationTimeline compact duration={duration} selection={{ start: o.start, duration: o.duration }} thumbnails={animationPreview?.thumbnails ?? []} limit={limit} playhead={playhead} playing={playing && isAnimated} disabled={progress >= 0} loading={timelineLoading} onChange={changeSelection} onInteractionChange={setTimelineEditing} onSeek={seekPreview} onTogglePlay={togglePlayback}/> : null}</> : null}
+    {tool === 'animation' ? <><div className="segmented"><button className={o.animated ? 'selected' : ''} aria-pressed={o.animated} onClick={() => { setOptions(current => ({ ...current, animated: true, ...(!isStillSource&&duration ? normalizeTrim(duration, current.start, current.duration, animationLimit(current.limit)) : {}) })); setPackId(''); }}>{t("Animé")}</button><button className={!o.animated ? 'selected' : ''} aria-pressed={!o.animated} onClick={() => { const time = isStillSource ? 0 : playhead.get(); setOptions(current => ({ ...current, animated: false, start: time })); setPackId(''); seekPreview(time); }}>{t("Image fixe")}</button></div>{o.animated&&(isStillSource||duration>DEFAULT_ANIMATION_SECONDS) ? <div className="animation-limit"><div className="animation-limit-row" role="group" aria-label={t('Durée maximale')}><span>{t('Durée maximale')}</span><div className="segmented">{(isStillSource?ANIMATION_LIMITS:limitsFor(duration)).map(seconds => <button key={seconds} type="button" className={limit === seconds ? 'selected' : ''} aria-pressed={limit === seconds} disabled={progress >= 0} onClick={() => chooseLimit(seconds)}>{t('{seconds} s', { seconds })}</button>)}</div></div>{limit>DEFAULT_ANIMATION_SECONDS ? <p className="animation-limit-hint">{t('Plus long, donc un peu moins fluide ou net pour rester sous 500 Ko.')}</p> : null}</div> : null}{timelineIssue&&!timelineLoading ? <p className="timeline-issue" role="status"><span>{t('Aperçu de la timeline indisponible.')} {t(timelineIssue)}</span><button type="button" disabled={progress >= 0} onClick={() => setTimelineAttempt(value => value + 1)}>{t('Réessayer')}</button></p> : null}{o.animated&&!isStillSource ? <AnimationTimeline compact duration={duration} selection={{ start: o.start, duration: o.duration }} thumbnails={animationPreview?.thumbnails ?? []} limit={limit} playhead={playhead} playing={playing && isAnimated} disabled={progress >= 0} loading={timelineLoading} onChange={changeSelection} onInteractionChange={setTimelineEditing} onSeek={seekPreview} onTogglePlay={togglePlayback}/> : null}</> : null}
     {tool==='sound'?<SoundControls editor={sound} recipes={soundRecipes} length={outputDuration} maximumLength={isStillSource?limit:undefined} recordingLimit={limit} playhead={playhead} origin={previewStart} playing={playing&&isAnimated} onTogglePlay={togglePlayback} onPause={()=>setPlaying(false)} onError={setError} disabled={!active||progress>=0||backgroundBusy||gifBusy||soundExportBusy}/>:null}
     {tool === 'organize' ? <><input className="field" aria-label={t("Nom du sticker")} maxLength={120} value={name} placeholder={t("Nom du sticker")} onChange={e => setName(e.target.value)}/><select className="field" aria-label={t("Pack du nouveau sticker")} value={packId} onChange={e => setPackId(e.target.value)}><option value="">{t("Sans pack")}</option>{matchingPacks.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet-button" disabled={disabled} onClick={() => { if (draft.blob) {
             onSave({ ...draft, id: crypto.randomUUID(), name: name.trim() || draft.name, packId: '', createdAt: Date.now() });
-            onError(t("Original ajouté à la collection."));
+            onNotice(t("Original ajouté à la collection."));
         } }}>{t("Garder seulement l’original")}</button></> : null}
    </div> : null}
    </div>
    <div className="toolbelt" role="group" aria-label={t("Personnaliser le sticker")}>{([{ id: 'crop', label: t("Cadrer"), icon: Crop }, { id: 'text', label: t("Texte"), icon: Type }, { id: 'emoji', label: t("Émojis"), icon: Smile }, { id: 'background', label: t("Fond"), icon: Palette }, { id: 'animation', label: t("Animation"), icon: Play }, {id:'sound',label:t('Son'),icon:AudioLines}] as const).map(item => <button key={item.id} data-tool={item.id} className={tool === item.id ? 'selected' : ''} aria-pressed={tool === item.id} aria-expanded={tool === item.id} aria-controls="studio-inline-settings" onClick={() => {setTool(item.id as Tool);setPreviewExpanded(false);inspector.current?.scrollTo({top:0});if(item.id==='text')setOverlaySelection('text');if(item.id==='emoji'&&overlaySelection==='text')setOverlaySelection(null);}} disabled={disabled}><span><item.icon size={20}/></span>{item.label}</button>)}</div>
-   <div className="studio-save"><button className="button primary" disabled={disabled || !draft.blob || !sound.excerptsReady || timelineEditing} onClick={save}>{progress >= 0 ? <><LoaderCircle className="spin" size={18}/>{progress} %</> : <><Check size={19}/>{t("Créer mon sticker")}<ArrowRight size={19}/></>}</button><button className="organize-shortcut" onClick={() => {setTool('organize');setPreviewExpanded(false);inspector.current?.scrollTo({top:0});}} disabled={disabled}><FolderPlus size={14}/>{packId ? packs.find(p => p.id === packId)?.name : t("Nom et pack")}<span>·</span><span>{isAnimated ? t("Animé") : t("Fixe")}</span></button></div>
+   <div className="studio-save"><button className="button primary" disabled={disabled || !draft.blob || !sound.excerptsReady || timelineEditing} onClick={save}>{progress >= 0 ? <><LoaderCircle className="spin" size={18}/>{progress} %</> : preparing ? <><LoaderCircle className="spin" size={18}/><span>{t("Préparation…")}</span></> : <><Check size={19}/>{t("Créer mon sticker")}<ArrowRight size={19}/></>}</button><button className="organize-shortcut" onClick={() => {setTool('organize');setPreviewExpanded(false);inspector.current?.scrollTo({top:0});}} disabled={disabled}><FolderPlus size={14}/>{packId ? packs.find(p => p.id === packId)?.name : t("Nom et pack")}<span>·</span><span>{isAnimated ? t("Animé") : t("Fixe")}</span></button></div>
   </> : null}
  </section>;
 }

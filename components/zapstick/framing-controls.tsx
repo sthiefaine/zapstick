@@ -5,6 +5,7 @@ import {ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Maximize, Minimize, Move, Ref
 import {usePreferences} from '@/components/preferences-provider';
 import {DEFAULT_FRAME, MAX_ZOOM, MIN_ZOOM, angleDelta, coverFrame, fitFrame, normalizeRotation, sliderToZoom, snapRotation, transformFrame, zoomToSlider, type Frame, type Guides} from '@/lib/stickers/framing';
 import type {FrameUpdate} from './use-framing';
+import {capturePointer, releasePointer} from './pointer-capture';
 import './framing.css';
 
 const SLIDER_STEPS = 1000, PIXELS_PER_DEGREE = 4, NUDGE = 4;
@@ -64,7 +65,7 @@ function RotationDial({value, label, valueText, disabled, onTurn, onStep}: DialP
   function pointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (disabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault(); event.currentTarget.focus({preventScroll: true});
-    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* The drag still works over the dial. */ }
+    capturePointer(event.currentTarget, event.pointerId);
     drag.current = {pointer: event.pointerId, x: event.clientX, raw: value, held: false};
   }
   function pointerMove(event: PointerEvent<HTMLButtonElement>) {
@@ -79,7 +80,7 @@ function RotationDial({value, label, valueText, disabled, onTurn, onStep}: DialP
   function pointerEnd(event: PointerEvent<HTMLButtonElement>) {
     if (drag.current?.pointer !== event.pointerId) return;
     drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    releasePointer(event.currentTarget, event.pointerId);
   }
   function keyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (disabled || event.ctrlKey || event.metaKey || event.altKey) return;

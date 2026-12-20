@@ -54,7 +54,8 @@ export function TextStyleControls({text, textStyle, emojis = [], selectedId, onS
     {mode !== 'emoji' ? <>
     <div className={styles.group}>
       <label className={styles.label} htmlFor={`${id}-text`}>{t('Texte du sticker')}</label>
-      <textarea id={`${id}-text`} className={styles.textInput} rows={2} maxLength={MAX_TEXT_LENGTH} value={text} placeholder={t('Écris ton texte')} disabled={disabled} onFocus={() => onSelect('text')} onChange={event => { onChangeText(event.target.value); onSelect('text'); }}/>
+      {/* With no text yet there is nothing to style: the tool opens ready to type, inside the tap that opened it (an iPhone shows its keyboard only then). */}
+      <textarea id={`${id}-text`} className={styles.textInput} rows={2} maxLength={MAX_TEXT_LENGTH} value={text} placeholder={t('Écris ton texte')} disabled={disabled} autoFocus={!text} onFocus={() => onSelect('text')} onChange={event => { onChangeText(event.target.value); onSelect('text'); }}/>
     </div>
     <fieldset className={styles.group} disabled={disabled}>
       <legend className={styles.label}>{t('Police')}</legend>

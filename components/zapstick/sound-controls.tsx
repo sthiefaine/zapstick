@@ -10,6 +10,7 @@ import type {SoundSlot,useSoundEditor} from './use-sound-editor';
 import {useConfirmAction} from './confirm-action';
 import type {Playhead} from '@/lib/stickers/playhead';
 import {usePlayheadTime} from './use-playhead';
+import {capturePointer} from './pointer-capture';
 import './sound-controls.css';
 
 type Props={editor:ReturnType<typeof useSoundEditor>;recipes:readonly AudioRecipe[];length:number;maximumLength?:number;recordingLimit?:number;playhead:Playhead;origin:number;playing:boolean;disabled:boolean;onTogglePlay:()=>void;onPause:()=>void;onError:(message:string)=>void};
@@ -30,7 +31,7 @@ function SoundClip({track,recipe,index,length,playhead,origin,selected,disabled,
  function move(value:number){const bounded=Math.max(-length,Math.min(length-.01,value));onMove(Math.round((Math.abs(bounded-snap)<.12?snap:bounded)*100)/100);}
  function pointerMove(event:PointerEvent<HTMLButtonElement>){if(drag.current&&lane.current)move(drag.current.offset+(event.clientX-drag.current.x)/lane.current.clientWidth*length);}
  return <div ref={lane} className="sound-lane">
-  <button type="button" className={`sound-clip${selected?' is-selected':''}`} aria-label={t('Déplacer la piste {number}',{number:index+1})} aria-pressed={selected} disabled={disabled} style={{left:`${Math.min(97,plan.targetStart/plan.length*100)}%`,width:`${plan.count/plan.length*100}%`}} onPointerDown={event=>{if(disabled)return;event.preventDefault();onSelect();event.currentTarget.focus({preventScroll:true});event.currentTarget.setPointerCapture(event.pointerId);drag.current={x:event.clientX,offset:recipe.offset};}} onPointerMove={pointerMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}} onClick={onSelect} onKeyDown={event=>{const values:Record<string,number>={ArrowLeft:recipe.offset-(event.shiftKey?.5:.05),ArrowRight:recipe.offset+(event.shiftKey?.5:.05),Home:0};if(Object.hasOwn(values,event.key)){event.preventDefault();move(values[event.key]);}}}>
+  <button type="button" className={`sound-clip${selected?' is-selected':''}`} aria-label={t('Déplacer la piste {number}',{number:index+1})} aria-pressed={selected} disabled={disabled} style={{left:`${Math.min(97,plan.targetStart/plan.length*100)}%`,width:`${plan.count/plan.length*100}%`}} onPointerDown={event=>{if(disabled)return;event.preventDefault();onSelect();event.currentTarget.focus({preventScroll:true});capturePointer(event.currentTarget,event.pointerId);drag.current={x:event.clientX,offset:recipe.offset};}} onPointerMove={pointerMove} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}} onClick={onSelect} onKeyDown={event=>{const values:Record<string,number>={ArrowLeft:recipe.offset-(event.shiftKey?.5:.05),ArrowRight:recipe.offset+(event.shiftKey?.5:.05),Home:0};if(Object.hasOwn(values,event.key)){event.preventDefault();move(values[event.key]);}}}>
    <span className="sound-clip-bars" aria-hidden="true">{peaks.map((peak,i)=><i key={i} style={{height:`${Math.max(12,peak/max*78)}%`}}/>)}</span><span className="sound-clip-name">{track.name}</span>
   </button>
   <LaneNeedle playhead={playhead} origin={origin} length={length}/>

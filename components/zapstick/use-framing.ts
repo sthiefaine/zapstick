@@ -1,6 +1,7 @@
 'use client';
 
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject} from 'react';
+import {createGestureSteps} from './gesture-steps';
 import {FRAME_SIZE, NO_GUIDES, angleDelta, frameVariables, limitOffsets, normalizeFrame, snapOffsets, snapRotation, toggleFrame, transformFrame, type Frame, type Guides, type MediaSize, type Point} from '@/lib/stickers/framing';
 
 export type FrameChange = (frame: Frame, media: MediaSize) => Frame;
@@ -238,16 +239,19 @@ export function useFraming({stage: stageRef, surface: surfaceRef, frame, enabled
       else update(value => transformFrame(value, {scale: Math.exp(-delta * (event.ctrlKey ? .01 : .0015)), from: focusOf(event)}), {announce: true});
     };
     // Safari reports a trackpad pinch or twist only through its own gesture events.
-    let last = {scale: 1, rotation: 0}, twist = 0, turning = false;
-    const gestureStart = (event: Event) => { event.preventDefault(); last = {scale: 1, rotation: 0}; twist = 0; turning = false; };
+    const steps = createGestureSteps();
+    let twist = 0, turning = false;
+    const gestureStart = (event: Event) => { event.preventDefault(); steps.begin(); twist = 0; turning = false; };
     const gestureChange = (event: Event) => {
       event.preventDefault();
       const input = event as Event & {scale?: number; rotation?: number; clientX: number; clientY: number};
-      // On a touch screen the same fingers are already tracked as pointers.
-      if (gesture.current || typeof input.scale !== 'number' || !(input.scale > 0) || typeof input.rotation !== 'number') return;
-      const scale = input.scale / last.scale;
-      let rotate = input.rotation - last.rotation;
-      last = {scale: input.scale, rotation: input.rotation};
+      if (typeof input.scale !== 'number' || !(input.scale > 0) || typeof input.rotation !== 'number') return;
+      const {scale, rotate: turn} = steps.step(input.scale, input.rotation);
+      // On a touch screen the same fingers are already tracked as pointers and their gesture events are
+      // skipped. The step above was taken all the same: an event that arrives once the fingers have left
+      // then carries what changed since the previous one, not the whole pinch a second time.
+      if (gesture.current) return;
+      let rotate = turn;
       if (!turning) { twist += rotate; rotate = 0; turning = Math.abs(twist) >= 6; }
       setTouched(true);
       update(value => transformFrame(value, {scale, rotate, from: focusOf(input)}), {turning, announce: true});
