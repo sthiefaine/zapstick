@@ -4,12 +4,13 @@ import type {Sticker} from '@/lib/stickers/types';
 import {decodeAudio,defaultAudioRecipe,sequenceAudioRecipes,resolveAudioRecipes,hasAudioExcerpt,type AudioTrack,type AudioRecipe} from '@/lib/stickers/audio';
 import {createMicrophoneSession,type MicrophoneState} from '@/lib/stickers/microphone';
 import {importAudioUrl} from '@/lib/stickers/audio-url';
+import {ownMessage} from '@/lib/stickers/errors';
 
 export type SoundSlot=0|1;
 type Pair<T>=[T,T];
 const emptyRecipes=():Pair<AudioRecipe>=>[{...defaultAudioRecipe},{...defaultAudioRecipe}];
 function replaceSlot<T>(values:readonly[T,T],index:SoundSlot,value:T):Pair<T>{return index===0?[value,values[1]]:[values[0],value];}
-const audioMessage=(error:unknown)=>error instanceof Error?error.message:'Audio indisponible sur ce navigateur.';
+const audioMessage=(error:unknown)=>ownMessage(error,'Audio indisponible sur ce navigateur.');
 
 /** Each slot owns its source and recipe; visual cutouts never replace the audio. */
 export function useSoundEditor(draft:Sticker|null,active:boolean,onPause:()=>void,onError:(message:string)=>void,visualStart=0,length=3,recordingLimit=6){

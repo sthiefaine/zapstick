@@ -8,6 +8,7 @@ import type {Sticker} from '@/lib/stickers/types';
 import type {SlackExportResult,SlackFit} from '@/lib/stickers/slack-export';
 import {Media,mediaBlob} from './media';
 import './slack-download.css';
+import {ownMessage} from '@/lib/stickers/errors';
 
 type Prepared=SlackExportResult&{fit:SlackFit;source?:Blob;src?:string};
 export function SlackDownload({sticker,disabled=false,onBusy}:{sticker:Sticker;disabled?:boolean;onBusy?:(busy:boolean)=>void}){
@@ -25,7 +26,7 @@ export function SlackDownload({sticker,disabled=false,onBusy}:{sticker:Sticker;d
    if(controller.signal.aborted)return;
    const output=await exportSlackEmoji(source,{fit:next,signal:controller.signal,onProgress:value=>{if(!controller.signal.aborted)setProgress(Math.round(value));}});
    if(!controller.signal.aborted)setResult({...output,fit:next,source:sticker.blob,src:sticker.src});
-  }catch(error){if(!controller.signal.aborted)setError(error instanceof Error?error.message:'Impossible de préparer cet émoji Slack.');}
+  }catch(error){if(!controller.signal.aborted)setError(ownMessage(error,'Impossible de préparer cet émoji Slack.'));}
   finally{if(operation.current===controller){operation.current=null;setProgress(null);busyCallback.current?.(false);}}
  }
  function close(){operation.current?.abort();setOpen(false);}

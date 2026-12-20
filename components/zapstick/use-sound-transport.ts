@@ -1,6 +1,7 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {renderAudioMix,registerAudioWork,type AudioLayer} from '@/lib/stickers/audio';
+import {ownMessage} from '@/lib/stickers/errors';
 
 /** Web Audio is the common clock; visual frames read it instead of starting another timer. */
 export function useSoundTransport({layers,length,start,playing,active,seek,onError}:{layers:readonly AudioLayer[];length:number;start:number;playing:boolean;active:boolean;seek:{time:number;revision:number};onError:(message:string)=>void}){
@@ -30,7 +31,7 @@ export function useSoundTransport({layers,length,start,playing,active,seek,onErr
    revision.current=seek.revision;
    const offset=Math.max(0,Math.min(buffer.duration-.0001,position-start));
    scheduled.current={at:context.current.currentTime,offset,length:buffer.duration,start};node.current=source;source.start(0,offset);
-  }catch(error){errorRef.current(error instanceof Error?error.message:'Audio indisponible sur ce navigateur.');}
+  }catch(error){errorRef.current(ownMessage(error,'Audio indisponible sur ce navigateur.'));}
   return stop;
  },[layers,length,start,playing,active,seek.revision,seek.time,unlocked,stop]);
  useEffect(()=>{

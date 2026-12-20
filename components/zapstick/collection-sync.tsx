@@ -10,6 +10,7 @@ import {CollectionSyncClient,type SyncStatus} from '@/lib/stickers/sync-client';
 import {recoveryCode} from '@/lib/stickers/sync-protocol';
 import type {Collection} from '@/lib/stickers/types';
 import './collection-sync.css';
+import {ownMessage} from '@/lib/stickers/errors';
 
 type Options={ready:boolean;collection:Collection;getCollection:()=>Collection;beforeRead:()=>Promise<unknown>;apply:(collection:Collection)=>void;disabled:()=>boolean};
 export function useCollectionSync(options:Options){
@@ -45,7 +46,7 @@ export function CollectionSyncSettings({sync,disabled=false}:{sync:Sync;disabled
  const [scanning,setScanning]=useState(false),[linkOpen,setLinkOpen]=useState(false),[pairLink,setPairLink]=useState('');
  const inputId=useId(),busy=disabled||state.working||state.phase==='loading';
  const linkId=useId();
- const run=async(operation:()=>Promise<unknown>)=>{setLocalError('');try{await operation();}catch(error){if(error instanceof Error&&error.name!=='AbortError')setLocalError(error.message);}};
+ const run=async(operation:()=>Promise<unknown>)=>{setLocalError('');try{await operation();}catch(error){if(error instanceof Error&&error.name!=='AbortError')setLocalError(ownMessage(error,'Une erreur est survenue.'));}};
  useEffect(()=>{if(state.credentials)void client.refreshDevices().catch(()=>{});},[client,state.credentials]);
  useEffect(()=>{if(!copied)return;const timeout=setTimeout(()=>setCopied(false),2500);return()=>clearTimeout(timeout);},[copied]);
  const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);setCopied(true);}catch{setLocalError('Sélectionne le texte pour le copier.');}};

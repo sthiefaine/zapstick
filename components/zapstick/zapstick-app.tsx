@@ -20,10 +20,11 @@ import { Studio } from '@/components/zapstick/studio';
 import { Media, mediaBlob } from '@/components/zapstick/media';
 import {ConfirmActionProvider,useConfirmAction} from './confirm-action';
 import {useCollectionSync,CollectionSyncSettings,IncomingSyncPair} from './collection-sync';
+import {ownMessage} from '@/lib/stickers/errors';
 const CollectionsBoard=dynamic(()=>import('@/components/zapstick/collections-board').then(module=>module.CollectionsBoard));
 type View = 'create' | 'collection' | 'packs' | 'settings' | 'help';
 const uid = () => crypto.randomUUID();
-const message = (e: unknown) => e instanceof Error ? e.message : 'Une erreur est survenue.';
+const message = (e: unknown) => ownMessage(e, 'Une erreur est survenue.');
 const filename = (value: string) => value.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 70) || 'sticker';
 export default function Home() {
     return <ConfirmActionProvider><Workspace/></ConfirmActionProvider>;

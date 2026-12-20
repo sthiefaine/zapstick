@@ -15,6 +15,7 @@ import {AudioLibrary} from './audio-library';
 import {inferMediaKind} from '@/lib/stickers/media-kind';
 import {useConfirmAction} from './confirm-action';
 import './collections-board.css';
+import {ownMessage} from '@/lib/stickers/errors';
 
 type Undo={text:string;revert:()=>void};
 type Props={collection:Collection;onChange:Dispatch<SetStateAction<Collection>>;onOpen:(id:string)=>void;onCreate:(folderId:string)=>void;onFavorite:(id:string)=>void;onDelete:(ids:string[])=>Promise<boolean>;onExport:(items:Sticker[],name?:string)=>void;onNotify:(text:string)=>void;onUndo:(value:Undo|null)=>void;disabled?:boolean;hidden?:boolean};
@@ -37,11 +38,11 @@ export function CollectionsBoard({collection,onChange,onOpen,onCreate,onFavorite
  useEffect(()=>{if(folderId&&!folders.some(folder=>folder.id===folderId))setFolderId(null);},[folderId,folders]);
  useEffect(()=>{setSelected([]);setSelecting(false);setMoving(false);},[folderId,filter,query]);
  useEffect(()=>{setSelected(items=>items.filter(id=>collection.stickers.some(sticker=>sticker.id===id)));},[collection.stickers]);
- function apply(change:(value:Collection)=>Collection,notice:string){try{const next=change(collection);if(next===collection)return;onUndo(null);onChange(next);onNotify(t(notice));}catch(error){onNotify(t(error instanceof Error?error.message:'Une erreur est survenue.'));}}
+ function apply(change:(value:Collection)=>Collection,notice:string){try{const next=change(collection);if(next===collection)return;onUndo(null);onChange(next);onNotify(t(notice));}catch(error){onNotify(t(ownMessage(error,'Une erreur est survenue.')));}}
  function move(ids:string[],target:string){apply(value=>moveToFolder(value,ids,target),'Stickers déplacés');setMoving(false);setSelecting(false);setSelected([]);}
  function toggle(id:string){setSelected(items=>items.includes(id)?items.filter(value=>value!==id):[...items,id]);}
  function changeFolder(id:string|null){if(drag)return;setFolderId(id);setForm(false);}
- function saveFolder(value:CollectionFolder){try{const exists=folders.some(folder=>folder.id===value.id);const next=exists?updateFolder(collection,value.id,value):createFolder(collection,value);onUndo(null);onChange(next);setForm(false);if(!exists)setFolderId(value.id);onNotify(t(exists?'Collection mise à jour':'Collection créée'));}catch(error){onNotify(t(error instanceof Error?error.message:'Une erreur est survenue.'));}}
+ function saveFolder(value:CollectionFolder){try{const exists=folders.some(folder=>folder.id===value.id);const next=exists?updateFolder(collection,value.id,value):createFolder(collection,value);onUndo(null);onChange(next);setForm(false);if(!exists)setFolderId(value.id);onNotify(t(exists?'Collection mise à jour':'Collection créée'));}catch(error){onNotify(t(ownMessage(error,'Une erreur est survenue.')));}}
  async function removeFolder(folder:CollectionFolder){
   if(!await confirm({title:t('Supprimer la collection'),description:`${folder.name} · ${t('Les stickers seront conservés.')}`}))return;
   const index=folders.findIndex(value=>value.id===folder.id),members=collection.stickers.filter(sticker=>sticker.folderId===folder.id).map(sticker=>sticker.id);
@@ -60,7 +61,7 @@ export function CollectionsBoard({collection,onChange,onOpen,onCreate,onFavorite
    const imported:Sticker[]=await Promise.all(files.map(async(file,index)=>({id:crypto.randomUUID(),name:file.name.replace(/\.[^.]+$/,'').slice(0,120)||t('Mon sticker'),packId:'',folderId:target,kind:await inferMediaKind(file),mime:file.type,blob:file,favorite:false,createdAt:Date.now()+files.length-index,isSticker:false})));
    if(!alive.current||request!==importRequest.current)return;
    onUndo(null);onChange(value=>({...value,stickers:[...imported.map(sticker=>({...sticker,folderId:target&&value.folders?.some(folder=>folder.id===target)?target:''})),...value.stickers]}));onNotify(t('{count} médias importés',{count:imported.length}));
-  }catch(error){if(alive.current&&request===importRequest.current)onNotify(t(error instanceof Error?error.message:'Une erreur est survenue.'));}
+  }catch(error){if(alive.current&&request===importRequest.current)onNotify(t(ownMessage(error,'Une erreur est survenue.')));}
  }
  function endDrag(event:DragEndEvent){
   const data=event.active.data.current as DragData|undefined,target=event.over?.data.current as DragData|undefined,ids=dragIds;

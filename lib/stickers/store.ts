@@ -88,24 +88,46 @@ function database(): Promise<IDBDatabase> {
     };
   });
 }
+/** Safari backs a Blob read from IndexedDB with files that belong to the
+ * record, and deletes them when that record is written again. The Blob still
+ * held by the page then fails every read with "NotFoundError: The object can
+ * not be found here.": the next save cannot check a sound, and pictures stop
+ * loading. Other engines keep such a Blob alive themselves. */
+const storeOwnsReadBlobs = () => typeof navigator !== 'undefined' && /^Apple/.test(navigator.vendor ?? '');
+/** The same data with every Blob copied into one that belongs to the page. A
+ * Blob that cannot be read is kept as it is. */
+export async function ownBlobs<T>(value: T): Promise<T> {
+  if (value instanceof Blob) {
+    try {
+      const bytes = await value.arrayBuffer();
+      return (typeof File !== 'undefined' && value instanceof File ? new File([bytes], value.name, {type: value.type, lastModified: value.lastModified}) : new Blob([bytes], {type: value.type})) as T;
+    } catch { return value; }
+  }
+  if (Array.isArray(value)) return await Promise.all(value.map(item => ownBlobs(item))) as T;
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype)
+    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await ownBlobs(item)] as const))) as T;
+  return value;
+}
+/** Read inside the operation queue, so no write can replace the record before its Blobs are copied. */
+const readOwned = <T>(value: T): Promise<T> | T => storeOwnsReadBlobs() ? ownBlobs(value) : value;
 export function loadCollection(): Promise<Collection> {
   return ordered(async () => {
     const db = await database();
-    return new Promise<Collection>((resolve, reject) => {
+    return readOwned(await new Promise<Collection>((resolve, reject) => {
       const request = db.transaction('workspace').objectStore('workspace').get(KEY);
       request.onsuccess = () => resolve(normalizeFolders(removeExamples(request.result ?? initialCollection())));
       request.onerror = () => reject(new Error('Impossible de lire la collection locale.'));
-    });
+    }));
   });
 }
 export function readAudioLibraryRecords(): Promise<unknown> {
   return ordered(async () => {
     const db = await database();
-    return new Promise<unknown>((resolve, reject) => {
+    return readOwned(await new Promise<unknown>((resolve, reject) => {
       const request = db.transaction('workspace').objectStore('workspace').get('audio-library');
       request.onsuccess = () => resolve(request.result ?? []);
       request.onerror = () => reject(new Error('Impossible de lire les sons enregistrés.'));
-    });
+    }));
   });
 }
 export function updateAudioLibraryRecords(update: (current: unknown) => unknown): Promise<unknown> {

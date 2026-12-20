@@ -9,8 +9,9 @@ import {importAudioUrl} from '@/lib/stickers/audio-url';
 import {createMicrophoneSession,type MicrophoneState} from '@/lib/stickers/microphone';
 import {useConfirmAction} from './confirm-action';
 import './audio-library.css';
+import {ownMessage} from '@/lib/stickers/errors';
 
-const message = (error: unknown) => error instanceof Error ? error.message : 'Impossible d’enregistrer ce son sur cet appareil.';
+const message = (error: unknown) => ownMessage(error, 'Impossible d’enregistrer ce son sur cet appareil.');
 
 export function SaveAudioButton({track, recipe, duration, disabled = false, onError}: {track: AudioTrack; recipe?: AudioRecipe; duration?: number; disabled?: boolean; onError: (message: string) => void}) {
   const {t} = usePreferences(), operation = useRef<AbortController | null>(null);

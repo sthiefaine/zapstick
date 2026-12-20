@@ -37,8 +37,9 @@ import {FramingControls,FrameGuides} from './framing-controls';
 import type {Frame} from '@/lib/stickers/framing';
 import './studio-controls.css';
 import './studio-workspace.css';
+import {ownMessage} from '@/lib/stickers/errors';
 const EMPTY_SOUND_LAYERS:readonly AudioLayer[]=[];
-const message = (e: unknown) => e instanceof Error ? e.message : 'Impossible de charger ce média.';
+const message = (e: unknown) => ownMessage(e, 'Impossible de charger ce média.');
 const accepted = 'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime';
 type Props = {
     draft: Sticker | null;

@@ -7,6 +7,7 @@ import {download} from '@/lib/stickers/store';
 import type {Sticker} from '@/lib/stickers/types';
 import type {SoundVideo} from '@/lib/stickers/sound-export';
 import './sound-download.css';
+import {ownMessage} from '@/lib/stickers/errors';
 
 type Props = {sticker: Sticker; onBusy?: (busy: boolean) => void; disabled?: boolean};
 type PreparedVideo = SoundVideo & {visual: Blob; sound: Blob};
@@ -50,7 +51,7 @@ export function SoundDownload({sticker, onBusy, disabled = false}: Props) {
       cached.current = {...video, visual, sound};
       download(video.blob, `${safeName}.${video.extension}`);
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Impossible de préparer la vidéo avec son. Essaie un autre navigateur.');
+      if (!controller.signal.aborted) setError(ownMessage(failure, 'Impossible de préparer la vidéo avec son. Essaie un autre navigateur.'));
     } finally {
       if (operation.current === controller) {
         operation.current = null;setProgress(null);onBusyRef.current?.(false);

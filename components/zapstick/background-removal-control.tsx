@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Eraser,LoaderCircle,X} from 'lucide-react';
 import {usePreferences} from '@/components/preferences-provider';
 import {BackgroundRemovalError,removeImageBackground,removeAnimatedBackground,type BackgroundProgress} from '@/lib/stickers/background-removal';
+import {ownMessage} from '@/lib/stickers/errors';
 
 type Props={blob:Blob;animated?:boolean;prepareSource?:(signal:AbortSignal,onProgress:(percent:number)=>void)=>Promise<Blob>;disabled?:boolean;onResult:(blob:Blob)=>void|Promise<void>;onBusyChange?:(busy:boolean)=>void};
 const errorLabels:Record<string,string>={unsupported:'Le détourage n’est pas disponible dans ce navigateur.', 'invalid-image':'Utilise une image JPG, PNG ou WebP statique.',animated:'Le détourage est réservé aux images fixes.','too-large':'Image trop grande : utilise une photo de 16 mégapixels et 20 Mo maximum.',download:'Le modèle n’a pas pu être téléchargé. Réessaie avec une connexion Internet.',model:'Le détourage a échoué. Ton image d’origine est conservée.',timeout:'Le détourage a pris trop de temps. Réessaie avec une image plus petite.',busy:'Un détourage est déjà en cours.',cancelled:'Détourage annulé.','invalid-animation':'Cette animation ne peut pas être détourée. Essaie un autre média.','animation-too-large':'Choisis un extrait de 6 secondes maximum pour retirer son fond.',encoding:'Le détourage animé nécessite un navigateur capable de créer des WebP.'};
@@ -23,7 +24,7 @@ export function BackgroundRemovalControl({blob,animated=false,prepareSource,disa
    if(generation.current!==id||controller.signal.aborted)return;
    await onResult(result);if(generation.current===id)setNotice('Fond retiré.');
   }
-  catch(error){if(generation.current===id)setNotice(controller.signal.aborted||error instanceof Error&&error.name==='AbortError'?'Détourage annulé.':error instanceof BackgroundRemovalError?errorLabels[error.code]:error instanceof Error?error.message:errorLabels.model);}
+  catch(error){if(generation.current===id)setNotice(controller.signal.aborted||error instanceof Error&&error.name==='AbortError'?'Détourage annulé.':error instanceof BackgroundRemovalError?errorLabels[error.code]:ownMessage(error,errorLabels.model));}
   finally{if(generation.current===id){operation.current=null;setBusy(false);busyCallback.current?.(false);}}
  }
  const status=progress.stage==='downloading'?`${t('Téléchargement du modèle…')} ${progress.percent??0} %`:progress.stage==='processing'?animated?t('Détourage de l’animation… {percent} %',{percent:progress.percent??0}):t('Détourage sur cet appareil…'):progress.percent!==undefined?t('Préparation… {percent} %',{percent:progress.percent}):t('Préparation…');
