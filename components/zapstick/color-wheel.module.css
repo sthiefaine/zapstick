@@ -11,3 +11,5 @@
 .hex input{width:100%;min-width:0;border:0;background:transparent;color:inherit;font-size:13px;padding:0;height:42px;font-variant-numeric:tabular-nums}
 @media(max-width:359px){.picker{gap:16px;padding-inline:8px}.wheel{width:132px;height:132px;flex-basis:132px}}
 @media(forced-colors:active){.wheel{forced-color-adjust:none}.handle{outline:2px solid CanvasText}}
+/* iOS zooms the page when a field with text under 16 px takes focus, and the page stays zoomed. */
+@media(pointer:coarse){.hex input{font-size:16px}}

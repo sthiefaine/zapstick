@@ -20,3 +20,5 @@
 .audio-library-status>span{display:flex;align-items:center;gap:6px;flex:1;min-width:120px;font-size:14px;line-height:1.4}
 .audio-library-status>.quiet-button{margin:0;font-size:14px}
 @media(forced-colors:active){.audio-library-row,.audio-library button,.audio-library-save,.audio-library-rename input,.audio-library-add{background:Canvas!important;color:CanvasText!important;border:1px solid ButtonText;box-shadow:none}.audio-library-preview[aria-pressed=true]{background:Highlight!important;color:HighlightText!important}}
+/* On a narrow phone the three sources keep their names on one line. */
+@media(max-width:359px){.game-shell .audio-library .audio-library-sources>button{padding-inline:6px;gap:5px}}

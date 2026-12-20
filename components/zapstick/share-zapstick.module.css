@@ -15,3 +15,5 @@
 [data-reduced-motion=true] .button{transition:none}
 [data-reduced-motion=true] .button:hover,[data-reduced-motion=true] .button:active{transform:none}
 @media(forced-colors:active){.button,.manual input{background:Canvas;color:CanvasText;border-color:ButtonText;box-shadow:none}.button:hover{background:Highlight;color:HighlightText}}
+/* iOS zooms the page when a field with text under 16 px takes focus, and the page stays zoomed. */
+@media(pointer:coarse){.manual input{font-size:16px}}

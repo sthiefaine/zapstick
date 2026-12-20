@@ -26,6 +26,9 @@
 .dragActive .gif{translate:7px -3px;rotate:7deg}
 @keyframes sticker-breathe{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-5px) rotate(2deg)}}
 @media(max-height:740px) and (max-width:599px){.art{width:150px;max-width:66%}.card{gap:5px}.card strong{font-size:13px}}
+/* On a phone the label stays between the pictures on each side and takes two lines when it has to. */
+@media(max-width:599px){.card strong{max-width:46%;line-height:1.3;text-wrap:balance}}
+@media(max-width:370px){.card strong{max-width:40%}}
 @media(prefers-reduced-motion:reduce){.card *{animation:none!important;transition:none!important}.card .sticker,.card .photo,.card .gif{transform:none!important;translate:none!important;rotate:none!important}}
 [data-reduced-motion=true] .card *{animation:none!important;transition:none!important}
 [data-reduced-motion=true] .card .sticker,[data-reduced-motion=true] .card .photo,[data-reduced-motion=true] .card .gif{transform:none!important;translate:none!important;rotate:none!important}

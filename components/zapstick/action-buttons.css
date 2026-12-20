@@ -22,4 +22,5 @@
 .confirm-action-buttons{display:grid;grid-template-columns:1fr 1fr;gap:9px}
 .confirm-action-buttons>button{width:100%;min-height:48px;margin:0;font-size:15px}
 .confirm-action-buttons>.secondary{border:1.5px solid var(--control-border);border-radius:12px;background:var(--surface-2);color:var(--ink)}
+@media(max-width:359px){.game-shell .library-actions{align-items:stretch}.game-shell .selection-actions>button[data-action]{padding-inline:2px;font-size:11px}.confirm-action-dialog{width:calc(100% - 24px);padding:18px 14px 14px}.confirm-action-buttons{gap:7px}.confirm-action-dialog .confirm-action-buttons>button{padding-inline:6px;gap:5px;font-size:14px}}
 @media(forced-colors:active){.game-shell button[data-action],.confirm-action-dialog button[data-action],.confirm-action-icon,.confirm-action-dialog{background:Canvas;color:CanvasText;border-color:ButtonText;box-shadow:none}}

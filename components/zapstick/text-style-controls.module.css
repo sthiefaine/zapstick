@@ -5,6 +5,7 @@
 .textInput{display:block;width:100%;min-height:64px;resize:vertical;max-height:140px;border:1px solid var(--control-border,var(--ink));border-radius:12px;padding:8px 10px;background:var(--surface);color:var(--ink);font-family:inherit;font-size:16px;line-height:1.4}
 .textInput::placeholder{color:var(--muted,var(--ink));opacity:1}
 .fonts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.fonts .option{overflow-wrap:anywhere;hyphens:auto;text-align:center}
 .option,.iconButton,.emojiChoice,.textSelection,.remove{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--control-border,var(--ink));border-radius:10px;padding:7px 8px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:600;line-height:1.3;touch-action:manipulation}
 .option[aria-pressed=true],.emojiChoice[aria-pressed=true]{background:var(--accent);color:var(--accent-text);border-color:var(--accent);box-shadow:none}
 .colors{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

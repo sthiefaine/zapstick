@@ -13,3 +13,7 @@
 .sound-sources button{flex-direction:column;gap:4px;font-size:12px;line-height:1.2;min-height:51px}.sound-sources button[aria-pressed=true]{background:var(--accent);color:var(--accent-text);border-color:var(--ink)}
 .sound-link{display:flex;align-items:center;gap:6px;margin:6px 0 9px}.sound-link input{flex:1;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--control-border);border-radius:9px;font-size:14px;background:var(--surface);color:var(--ink)}.sound-link button{min-height:44px;padding:8px 12px;border:1px solid var(--pop-ink);border-radius:9px;background:var(--pop-yellow);color:var(--pop-ink);font-size:14px;font-weight:700}
 @media(forced-colors:active){.sound-row-remove,.sound-link input,.sound-link button{background:ButtonFace;border-color:ButtonText;color:ButtonText}.sound-sources button[aria-pressed=true]{background:Highlight;color:HighlightText;border-color:Highlight}}
+/* iOS zooms the page when a field with text under 16 px takes focus, and the page stays zoomed. */
+@media(pointer:coarse){.sound-link input{font-size:16px}}
+/* On a phone the block that is dragged is a full-size target. */
+@media(max-width:599px){.sound-lane{height:50px}}
