@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "outputs/**",
     "work/**",
     "vendor/qrcode/**",
+    // Runtime files copied unmodified from locked packages before dev and build.
+    "public/vendor/**",
   ]),
   {
     files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],
