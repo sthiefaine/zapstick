@@ -114,11 +114,10 @@ export async function* decodeWebpFrames(bytes: Uint8Array, animation: WebpAnimat
   }
   const surface = new OffscreenCanvas(animation.width, animation.height), context = surface.getContext('2d');
   if (!context || typeof createImageBitmap !== 'function') throw new GifExportError('unsupported');
-  function background(x: number, y: number, width: number, height: number) {
-    context!.clearRect(x, y, width, height);
-    const [r, g, b, a] = animation.background;
-    if (a) { context!.fillStyle = `rgba(${r},${g},${b},${a / 255})`;context!.fillRect(x, y, width, height); }
-  }
+  // The colour a file declares for its canvas is never painted: browsers and
+  // WhatsApp ignore it, and libwebp's encoder writes opaque white there by
+  // default, which would put a white square behind a transparent sticker.
+  function background(x: number, y: number, width: number, height: number) { context!.clearRect(x, y, width, height); }
   background(0, 0, animation.width, animation.height);
   let previous: WebpAnimationFrame | undefined;
   try {
