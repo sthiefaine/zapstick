@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
+import {PhoneVideo,frameRed} from './support/phone-video.mjs';
 const require=createRequire(import.meta.url),sharp=require('sharp'),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),cache=new Map();
 function loadTS(file){const absolute=path.resolve(root,file);if(cache.has(absolute))return cache.get(absolute).exports;const module={exports:{}};cache.set(absolute,module);const code=ts.transpileModule(fs.readFileSync(absolute,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;const localRequire=specifier=>specifier.startsWith('.')?loadTS(path.resolve(path.dirname(absolute),specifier+(path.extname(specifier)?'':'.ts'))):require(specifier);new Function('require','module','exports',code)(localRequire,module,module.exports);return module.exports;}
 const {createAnimationPreview}=loadTS('lib/stickers/animation-preview.ts'),{convert,defaults,loadVideo,loadImage,seek}=loadTS('lib/stickers/convert.ts'),{muxWebp}=loadTS('lib/stickers/webp-mux.ts'),{parseWebpAnimation,decodeWebpFrames}=loadTS('lib/stickers/webp-animation.ts'),{inferMediaKind}=loadTS('lib/stickers/media-kind.ts');
@@ -117,21 +118,37 @@ test('media kind inference distinguishes actual still and animated WebP with a b
  const blob=await fixture(),calls=[];assert.equal(await inferMediaKind({type:'image/webp',slice(start,end){calls.push([start,end]);return blob.slice(start,end);},arrayBuffer(){throw new Error('must not read the whole media');}}),'animated');assert.deepEqual(calls,[[0,30]]);
  assert.equal(await inferMediaKind(new Blob(['RIFFbad'],{type:'image/webp'})),'static');
 });
-class PendingVideo{
- duration=8;videoWidth=512;videoHeight=512;currentTime=0;readyState=2;onloadeddata=null;onseeked=null;onerror=null;src='';loads=0;paused=0;
- pause(){this.paused++;}load(){this.loads++;}removeAttribute(name){if(name==='src')this.src='';}
-}
+// A video that loads nothing: no metadata without playback, and playback refused.
+const pendingVideo=()=>new PhoneVideo({needsPlay:true,lowPower:true});
 test('conversion abort before loadeddata rejects before any progress and releases the media URL',async()=>{
- const originalDocument=globalThis.document,originalRevoke=URL.revokeObjectURL,video=new PendingVideo(),revoked=[];let progress=0;
+ const originalDocument=globalThis.document,originalRevoke=URL.revokeObjectURL,video=pendingVideo(),revoked=[];let progress=0;
  globalThis.document={createElement(type){if(type==='canvas')return new RasterCanvas();assert.equal(type,'video');return video;}};URL.revokeObjectURL=url=>{revoked.push(url);originalRevoke(url);};
- try{const controller=new AbortController(),pending=convert(new Blob(['video'],{type:'video/mp4'}),defaults,()=>{progress++;},controller.signal),cancelled=assert.rejects(pending,{name:'AbortError'});controller.abort();await cancelled;assert.equal(progress,0);assert.equal(video.src,'');assert.ok(video.loads>0);assert.equal(revoked.length,1);assert.equal(video.onloadeddata,null);assert.equal(video.onerror,null);}finally{globalThis.document=originalDocument;URL.revokeObjectURL=originalRevoke;}
+ try{const controller=new AbortController(),pending=convert(new Blob(['video'],{type:'video/mp4'}),defaults,()=>{progress++;},controller.signal),cancelled=assert.rejects(pending,{name:'AbortError'});controller.abort();await cancelled;assert.equal(progress,0);assert.equal(video.src,'');assert.ok(video.loads>0);assert.equal(revoked.length,1);assert.equal(video.onloadeddata,null);assert.equal(video.onerror,null);assert.equal(video.listenerCount,0);}finally{globalThis.document=originalDocument;URL.revokeObjectURL=originalRevoke;}
 });
 test('video preparation has a real deadline and seek cancellation restores event handlers',async context=>{
- const originalDocument=globalThis.document,video=new PendingVideo();globalThis.document={createElement(){return video;}};context.mock.timers.enable({apis:['setTimeout']});
+ const originalDocument=globalThis.document,video=pendingVideo();globalThis.document={createElement(){return video;}};context.mock.timers.enable({apis:['setTimeout']});
  try{
-  const loading=loadVideo('blob:pending'),expired=assert.rejects(loading,/prend trop de temps/);context.mock.timers.tick(10001);await expired;assert.equal(video.src,'');assert.equal(video.onloadeddata,null);
-  const previous=()=>{},controller=new AbortController();video.onseeked=previous;const seeking=seek(video,4,controller.signal),cancelled=assert.rejects(seeking,{name:'AbortError'});controller.abort();await cancelled;assert.equal(video.onseeked,previous);assert.ok(video.paused>0);
+  const loading=loadVideo('blob:pending'),expired=assert.rejects(loading,/prend trop de temps/);context.mock.timers.tick(10001);await expired;assert.equal(video.src,'');assert.equal(video.onloadeddata,null);assert.equal(video.listenerCount,0);
+  // A loaded video whose seek never ends.
+  const loaded=new PhoneVideo({preloads:true,stuckSeeks:true});loaded.src='blob:loaded';for(let step=0;step<10;step++)context.mock.timers.tick(10);assert.equal(loaded.readyState,4);
+  const previous=()=>{},controller=new AbortController();loaded.onseeked=previous;const seeking=seek(loaded,4,controller.signal),cancelled=assert.rejects(seeking,{name:'AbortError'});controller.abort();await cancelled;assert.equal(loaded.onseeked,previous);assert.ok(loaded.pauses>0);assert.equal(loaded.listenerCount,0);
  }finally{globalThis.document=originalDocument;}
+});
+test('a video is converted on a phone: each frame of the sticker shows the moment it was read at',async()=>{
+ // Real timers: the phone's delays are milliseconds, and the encoder takes the time it needs.
+ for(const options of [{},{lowPower:true,frameDelay:20}]){
+  const env=browserRaster(),video=new PhoneVideo(options),canvasOnly=globalThis.document.createElement;
+  globalThis.document.createElement=type=>type==='video'?video:canvasOnly(type);
+  try{
+   const progress=[],result=await convert(new Blob(['video'],{type:'video/mp4'}),{...defaults,start:.5,duration:1},value=>progress.push(value));
+   assert.equal(result.animated,true);assert.ok(result.blob.size<=500*1024);assert.equal(progress.at(-1),100);
+   const bytes=new Uint8Array(await result.blob.arrayBuffer()),animation=parseWebpAnimation(bytes);assert.equal(animation.frames.length,12);assert.equal(animation.frames.reduce((sum,frame)=>sum+frame.durationMs,0),1000);
+   // The picture fills the width of the sticker; its red tells where in the video it comes from.
+   const reds=[];for await(const frame of decodeWebpFrames(bytes,animation)){const centre=pixel(frame.canvas.data,512,256,256);assert.equal(centre[3],255,'no frame is empty');reds.push(centre[0]);}
+   reds.forEach((red,index)=>assert.ok(Math.abs(red-frameRed(.5+index/12,2))<=6,`frame ${index}: ${red}`));
+   assert.equal(video.src,'');assert.equal(video.listenerCount,0);assert.equal(video.paused,true);
+  }finally{env.restore();}
+ }
 });
 test('fixed-image loading aborts promptly and a pre-aborted conversion allocates no media',async()=>{
  const originalImage=globalThis.Image,originalDocument=globalThis.document;let image;

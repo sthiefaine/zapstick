@@ -7,6 +7,7 @@ import {SPARSE_SAVING,planFrame,type FramePatch} from './webp-delta';
 import {ANIMATION_BYTES,FIRST_ENCODING,PROBE_QUALITIES,TYPICAL_SIZES,nextEncoding,qualityModel,type Encoding,type QualityModel} from './animation-budget';
 import {normalizeFrame} from './framing';
 import {WebpEncodingError,encodeWebp} from './webp-encoder';
+import {closeVideo,openVideo,seekVideo} from './video-frames';
 export type EditOptions=OverlayOptions & {zoom:number;rotation:number;text:string;background:string;animated:boolean;duration:number;start:number;offsetX?:number;offsetY?:number;holdStill?:boolean;
  /** Longest animation this edit may produce, in seconds: six unless the long format was chosen. */
  limit?:number};
@@ -42,29 +43,9 @@ export async function loadImage(url:string,signal?:AbortSignal):Promise<HTMLImag
   signal?.addEventListener('abort',abort,{once:true});image.src=url;
  });
 }
-export async function loadVideo(url:string,signal?:AbortSignal):Promise<HTMLVideoElement>{
- checkSignal(signal);
- return new Promise((resolve,reject)=>{
-  const video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='auto';let settled=false;
-  const timer=setTimeout(()=>finish(new Error('La lecture vidéo prend trop de temps.')),10000);
-  const abort=()=>finish(signal?.reason instanceof Error?signal.reason:new DOMException('Aborted','AbortError'));
-  function finish(error?:Error){if(settled)return;settled=true;clearTimeout(timer);video.onloadeddata=video.onerror=null;signal?.removeEventListener('abort',abort);if(error){video.pause();video.removeAttribute('src');video.load();reject(error);}else resolve(video);}
-  video.onloadeddata=()=>finish(!Number.isFinite(video.duration)||video.duration<=0?new Error('Durée vidéo invalide.'):undefined);
-  video.onerror=()=>finish(new Error('Cette vidéo ne peut pas être décodée par ton navigateur.'));
-  signal?.addEventListener('abort',abort,{once:true});video.src=url;
- });
-}
-export async function seek(video:HTMLVideoElement,time:number,signal?:AbortSignal){
- checkSignal(signal);if(Math.abs(video.currentTime-time)<.001&&video.readyState>=2)return;
- await new Promise<void>((resolve,reject)=>{
-  let settled=false;const previousSeek=video.onseeked,previousError=video.onerror;
-  const timer=setTimeout(()=>finish(new Error('La lecture vidéo prend trop de temps.')),8000);
-  const abort=()=>{video.pause();finish(signal?.reason instanceof Error?signal.reason:new DOMException('Aborted','AbortError'));};
-  function finish(error?:Error){if(settled)return;settled=true;clearTimeout(timer);video.onseeked=previousSeek;video.onerror=previousError;signal?.removeEventListener('abort',abort);if(error)reject(error);else resolve();}
-  video.onseeked=()=>finish();video.onerror=()=>finish(new Error('Cette vidéo ne peut pas être décodée par ton navigateur.'));
-  signal?.addEventListener('abort',abort,{once:true});try{video.currentTime=time;}catch(error){finish(error instanceof Error?error:new Error('Cette vidéo ne peut pas être lue.'));}
- });
-}
+/** How a video is opened and sought so that it has a frame to draw, on an iPhone too: see `video-frames.ts`. */
+export async function loadVideo(url:string,signal?:AbortSignal):Promise<HTMLVideoElement>{checkSignal(signal);return openVideo(url,signal);}
+export async function seek(video:HTMLVideoElement,time:number,signal?:AbortSignal):Promise<void>{checkSignal(signal);return seekVideo(video,time,signal);}
 async function webp(canvas:HTMLCanvasElement,quality:number,signal?:AbortSignal):Promise<Blob>{
  // Safari has no WebP encoder behind its canvas: `encodeWebp` then uses its own.
  try{return await encodeWebp(canvas,quality,signal);}
@@ -151,7 +132,7 @@ export async function convert(blob:Blob,o:EditOptions,onProgress:(n:number)=>voi
   throw new Error('L’animation dépasse 500 Ko. Essaie une durée plus courte ou « Image fixe ».');
  }catch(error){checkSignal(operation);throw error;}finally{
   clearTimeout(timer);signal?.removeEventListener('abort',relay);preview?.dispose();if(frame)frame.width=frame.height=0;
-  if(video){video.pause();video.removeAttribute('src');video.load();}
+  if(video)closeVideo(video);
   c.width=c.height=0;URL.revokeObjectURL(url);
  }
 }

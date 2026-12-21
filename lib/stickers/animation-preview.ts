@@ -2,6 +2,7 @@ import { frameIndexAt, gifFrameTimings } from './timeline';
 import type { ParsedFrame, ParsedGif } from 'gifuct-js';
 import { decodeWebpFrames, parseWebpAnimation, type DecodedWebpFrame } from './webp-animation';
 import { inspectGifAnimation } from './gif-export-core';
+import { closeVideo, openVideo, seekVideo } from './video-frames';
 
 export type AnimationPreview = {
  frameCount?: number;
@@ -29,33 +30,22 @@ function resize(canvas: HTMLCanvasElement, width: number, height: number, maximu
  const ratio = Math.min(1, maximum / Math.max(width, height));
  canvas.width = Math.max(1, Math.round(width * ratio)); canvas.height = Math.max(1, Math.round(height * ratio));
 }
-function waitFor(element: HTMLVideoElement, event: 'loadeddata' | 'seeked', signal: AbortSignal): Promise<void> {
- return new Promise((resolve, reject) => {
-  const timeout = setTimeout(() => finish(new Error('La lecture vidéo prend trop de temps.')), 10000);
-  function cleanup() { clearTimeout(timeout); element.removeEventListener(event, done); element.removeEventListener('error', failed); signal.removeEventListener('abort', aborted); }
-  function finish(error?: Error) { cleanup(); if (error) reject(error); else resolve(); }
-  const done = () => finish(), failed = () => finish(new Error('Cette vidéo ne peut pas être lue.')), aborted = () => finish(abortError());
-  element.addEventListener(event, done, { once: true }); element.addEventListener('error', failed, { once: true }); signal.addEventListener('abort', aborted, { once: true });
-  if (signal.aborted) aborted();
- });
-}
 async function videoPreview(blob: Blob, signal: AbortSignal): Promise<AnimationPreview> {
- const video = document.createElement('video'), url = URL.createObjectURL(blob), canvas = document.createElement('canvas');
- video.muted = true; video.playsInline = true; video.preload = 'auto';
+ const url = URL.createObjectURL(blob), canvas = document.createElement('canvas'), unreadable = 'Cette vidéo ne peut pas être lue.';
+ let video: HTMLVideoElement | undefined;
  try {
-  const loaded = waitFor(video, 'loadeddata', signal); video.src = url; await loaded;
+  // Opened and sought the way an iPhone needs: see `video-frames.ts`.
+  video = await openVideo(url, signal, unreadable);
   const duration = video.duration;
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error('Durée vidéo invalide.');
   resize(canvas, video.videoWidth, video.videoHeight, 120);
   const ctx = canvas.getContext('2d')!, thumbnails: string[] = [];
   for (let i = 0; i < 8; i++) {
    if (signal.aborted) throw abortError();
-   const time = Math.min(Math.max(0, duration - .01), duration * i / 7);
-   if (Math.abs(video.currentTime - time) > .001) { const sought = waitFor(video, 'seeked', signal); video.currentTime = time; await sought; }
+   await seekVideo(video, Math.min(Math.max(0, duration - .01), duration * i / 7), signal, unreadable);
    ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(video, 0, 0, canvas.width, canvas.height); thumbnails.push(canvas.toDataURL('image/webp', .65));
   }
   return { duration, thumbnails, dispose() {} };
- } finally { video.pause(); video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); canvas.width = canvas.height = 0; }
+ } finally { if (video) closeVideo(video); URL.revokeObjectURL(url); canvas.width = canvas.height = 0; }
 }
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
