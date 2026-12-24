@@ -25,7 +25,7 @@ export const privacySections = [
   },
   {
     title: 'Préférences et traceurs',
-    body: 'Zapstick mémorise la langue et le thème pour respecter tes choix. Le bot WhatsApp conserve ton choix de langue pendant trente jours après sa définition, avec une empreinte de ton identifiant WhatsApp ; aucun numéro n’est enregistré en clair dans cette préférence. Tu peux la modifier avec /lang. Les menus par sondage restent actifs dix minutes ; leur contexte chiffré est supprimé après le choix ou l’expiration. L’app n’intègre ni publicité ni mesure d’audience. Elle n’utilise pas de traceurs publicitaires.',
+    body: 'Zapstick mémorise la langue et le thème pour respecter tes choix. Le bot WhatsApp conserve ton choix de langue pendant trente jours après sa définition, avec une empreinte de ton identifiant WhatsApp ; aucun numéro n’est enregistré en clair dans cette préférence. Tu peux la modifier avec /lang. Les menus par sondage restent actifs dix minutes ; leur contexte chiffré est supprimé après le choix ou l’expiration. L’app n’intègre ni publicité ni traceurs publicitaires. Pour compter les visites, elle utilise Umami, un outil de mesure d’audience sans cookie hébergé par l’éditeur, au titre de son intérêt légitime à améliorer le service (article 6.1.f). Il enregistre la page vue, le site de provenance, le type d’appareil, le navigateur, la langue et une localisation approximative. L’adresse IP sert à estimer cette localisation et n’est pas conservée dans les statistiques. Tes médias, tes stickers, les codes de synchronisation et les liens privés ne sont pas transmis à cet outil. Pour ne pas être compté, active « Ne pas me suivre » (Do Not Track) dans ton navigateur.',
   },
   {
     title: 'Quand tu importes un lien',
